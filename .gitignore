@@ -1,6 +1,5 @@
 # Claude artifacts
 docs/
-CLAUDE.md
 .claude/
 .omc/
 .omc-plugin/
