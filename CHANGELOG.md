@@ -6,6 +6,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e
 
 O ToneDesk é um fork do [FineTune](https://github.com/ronitsingh10/FineTune). As versões `1.0.0` a `1.9.0` são do projeto original. A numeração do ToneDesk continua a partir delas.
 
+## [Unreleased]
+
 ## [2.1.0] - 2026-11-29
 
 ### Adicionado

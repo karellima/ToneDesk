@@ -37,6 +37,10 @@ Thank you for your interest in contributing to ToneDesk!
 5. Commit your changes
 6. Push to your fork and open a pull request
 
+## Versioning
+
+ToneDesk follows [Semantic Versioning](https://semver.org/). Add every user-facing change to the `[Unreleased]` section of [CHANGELOG.md](CHANGELOG.md). The bump rules and the release steps (version in `project.pbxproj`, `chore(release)` commit, annotated tag) are in [AGENTS.md](AGENTS.md#versionamento-semver).
+
 ## Code Style
 
 - Follow existing patterns in the codebase
