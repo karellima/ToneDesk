@@ -56,6 +56,14 @@ extension AudioEngine {
         applyStereoProcessingToTap(forPID: app.id)
     }
 
+    func getBalanceForInactive(identifier: String) -> Float {
+        appListCoordinator.getBalanceForInactive(identifier: identifier)
+    }
+
+    func setBalanceForInactive(identifier: String, to balance: Float) {
+        appListCoordinator.setBalanceForInactive(identifier: identifier, to: balance)
+    }
+
     // MARK: - Bluetooth Output-Only (A2DP Protection)
 
     /// True when `inputUID` is a Bluetooth input whose paired output device has
@@ -175,8 +183,8 @@ extension AudioEngine {
             appMutes: appMutes,
             appBalances: appBalances,
             appDeviceRouting: appDeviceRouting,
-            loudnessCompensationEnabled: settingsManager.appSettings.loudnessCompensationEnabled,
-            loudnessEqualizationEnabled: settingsManager.appSettings.loudnessEqualizationEnabled
+            appTrackLeveler: settingsManager.allAppTrackLeveler,
+            loudnessCompensationEnabled: settingsManager.appSettings.loudnessCompensationEnabled
         )
     }
 
@@ -286,15 +294,23 @@ extension AudioEngine {
             } else if scene.appVolumes[key] != nil {
                 setDevice(for: app, deviceUID: nil)
             }
+            if let leveler = scene.appTrackLeveler[key] {
+                setTrackLeveler(leveler, for: app)
+            } else if !scene.appTrackLeveler.isEmpty || scene.appVolumes[key] != nil {
+                setTrackLeveler(.default, for: app)
+            }
+        }
+
+        // Restore inactive/pinned app Track Leveler entries from scene
+        for (identifier, leveler) in scene.appTrackLeveler where !apps.contains(where: { $0.persistenceIdentifier == identifier }) {
+            settingsManager.setTrackLevelerSettings(leveler, for: identifier)
         }
 
         // 7. Loudness settings
         var appSettings = settingsManager.appSettings
         appSettings.loudnessCompensationEnabled = scene.loudnessCompensationEnabled
-        appSettings.loudnessEqualizationEnabled = scene.loudnessEqualizationEnabled
         settingsManager.updateAppSettings(appSettings)
         setLoudnessCompensationEnabled(scene.loudnessCompensationEnabled)
-        setLoudnessEqualizationEnabled(scene.loudnessEqualizationEnabled)
 
         applyStereoProcessingToAllTaps()
         settingsManager.activeAudioSceneID = scene.id

@@ -26,10 +26,10 @@ nonisolated struct AudioScene: Codable, Equatable, Identifiable, Sendable {
     var appMutes: [String: Bool] = [:]
     var appBalances: [String: Float] = [:]
     var appDeviceRouting: [String: String] = [:]
+    var appTrackLeveler: [String: TrackLevelerSettings] = [:]
 
     /// Global loudness settings.
     var loudnessCompensationEnabled: Bool = false
-    var loudnessEqualizationEnabled: Bool = false
 
     init(
         id: UUID = UUID(),
@@ -46,8 +46,8 @@ nonisolated struct AudioScene: Codable, Equatable, Identifiable, Sendable {
         appMutes: [String: Bool] = [:],
         appBalances: [String: Float] = [:],
         appDeviceRouting: [String: String] = [:],
-        loudnessCompensationEnabled: Bool = false,
-        loudnessEqualizationEnabled: Bool = false
+        appTrackLeveler: [String: TrackLevelerSettings] = [:],
+        loudnessCompensationEnabled: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -63,8 +63,8 @@ nonisolated struct AudioScene: Codable, Equatable, Identifiable, Sendable {
         self.appMutes = appMutes
         self.appBalances = appBalances
         self.appDeviceRouting = appDeviceRouting
+        self.appTrackLeveler = appTrackLeveler
         self.loudnessCompensationEnabled = loudnessCompensationEnabled
-        self.loudnessEqualizationEnabled = loudnessEqualizationEnabled
     }
 
     init(from decoder: Decoder) throws {
@@ -83,8 +83,8 @@ nonisolated struct AudioScene: Codable, Equatable, Identifiable, Sendable {
         appMutes = try c.decodeIfPresent([String: Bool].self, forKey: .appMutes) ?? [:]
         appBalances = try c.decodeIfPresent([String: Float].self, forKey: .appBalances) ?? [:]
         appDeviceRouting = try c.decodeIfPresent([String: String].self, forKey: .appDeviceRouting) ?? [:]
+        appTrackLeveler = try c.decodeIfPresent([String: TrackLevelerSettings].self, forKey: .appTrackLeveler) ?? [:]
         loudnessCompensationEnabled = try c.decodeIfPresent(Bool.self, forKey: .loudnessCompensationEnabled) ?? false
-        loudnessEqualizationEnabled = try c.decodeIfPresent(Bool.self, forKey: .loudnessEqualizationEnabled) ?? false
     }
 
     static let availableIcons: [String] = [

@@ -93,6 +93,22 @@ final class AppListCoordinator {
         settingsManager.setEQSettings(settings, for: identifier)
     }
 
+    func getBalanceForInactive(identifier: String) -> Float {
+        settingsManager.getAppBalance(for: identifier)
+    }
+
+    func setBalanceForInactive(identifier: String, to balance: Float) {
+        settingsManager.setAppBalance(for: identifier, to: balance)
+    }
+
+    func getTrackLevelerForInactive(identifier: String) -> TrackLevelerSettings {
+        settingsManager.getTrackLevelerSettings(for: identifier)
+    }
+
+    func setTrackLevelerForInactive(_ settings: TrackLevelerSettings, identifier: String) {
+        settingsManager.setTrackLevelerSettings(settings, for: identifier)
+    }
+
     func getDeviceRoutingForInactive(identifier: String) -> String? {
         settingsManager.getDeviceRouting(for: identifier)
     }

@@ -8,7 +8,7 @@ struct TapInitialState {
     var autoEQPreampEnabled: Bool = false
     var loudnessVolume: Float = 1.0
     var loudnessCompensationEnabled: Bool = false
-    var loudnessEqualizerSettings: LoudnessEqualizerSettings = .init()
+    var trackLevelerSettings: TrackLevelerSettings = .default
     var appBalance: Float = 0.0
     var deviceProcessing: DeviceAudioProcessingSettings = .default
 }

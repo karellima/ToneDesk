@@ -41,7 +41,6 @@ nonisolated struct AppSettings: Codable, Equatable {
 
     // Audio Processing
     var loudnessCompensationEnabled: Bool = false  // ISO 226:2023 equal-loudness contour compensation
-    var loudnessEqualizationEnabled: Bool = false  // Real-time loudness equalization
 
     // Media Keys & HUD
     var hudStyle: HUDStyle = .tahoe                // Visual style of the volume HUD
@@ -61,11 +60,6 @@ nonisolated struct AppSettings: Codable, Equatable {
 
     init() {}
 
-    mutating func setUnifiedLoudnessEnabled(_ enabled: Bool) {
-        loudnessCompensationEnabled = enabled
-        loudnessEqualizationEnabled = enabled
-    }
-
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
@@ -77,7 +71,6 @@ nonisolated struct AppSettings: Codable, Equatable {
         lockInputDevice = try c.decodeIfPresent(Bool.self, forKey: .lockInputDevice) ?? true
         showDeviceDisconnectAlerts = try c.decodeIfPresent(Bool.self, forKey: .showDeviceDisconnectAlerts) ?? true
         loudnessCompensationEnabled = try c.decodeIfPresent(Bool.self, forKey: .loudnessCompensationEnabled) ?? false
-        loudnessEqualizationEnabled = try c.decodeIfPresent(Bool.self, forKey: .loudnessEqualizationEnabled) ?? false
         hudStyle = try c.decodeIfPresent(HUDStyle.self, forKey: .hudStyle) ?? .tahoe
         mediaKeyControlEnabled = try c.decodeIfPresent(Bool.self, forKey: .mediaKeyControlEnabled) ?? true
         volumeHotkeyStep = try c.decodeIfPresent(VolumeHotkeyStep.self, forKey: .volumeHotkeyStep) ?? .normal
@@ -156,6 +149,8 @@ final class SettingsManager {
         var deviceParametricEQ: [String: DeviceParametricEQ] = [:]
         // Per-app stereo balance (-1.0...1.0, keyed by persistenceIdentifier)
         var appBalances: [String: Float] = [:]
+        // Per-app track-aware BS.1770-4 loudness leveler (keyed by persistenceIdentifier)
+        var appTrackLeveler: [String: TrackLevelerSettings] = [:]
         // Saved Quick Configs (audio scenes)
         var audioScenes: [AudioScene] = []
         var activeAudioSceneID: UUID? = nil
@@ -214,6 +209,9 @@ final class SettingsManager {
             appBalances = Self.decodeLossyDictionary(Float.self, from: c, forKey: .appBalances)
                 .filter { $0.value.isFinite }
                 .mapValues { DeviceAudioProcessingSettings.clampedBalance($0) }
+            appTrackLeveler = Self.decodeLossyDictionary(TrackLevelerSettings.self, from: c, forKey: .appTrackLeveler)
+                .mapValues { $0.validated() }
+                .filter { !$0.value.isDefault }
             audioScenes = Self.decodeLossyArray(AudioScene.self, from: c, forKey: .audioScenes)
             activeAudioSceneID = try? c.decodeIfPresent(UUID.self, forKey: .activeAudioSceneID)
         }
@@ -428,6 +426,8 @@ final class SettingsManager {
         settings.appEQSettings.removeValue(forKey: identifier)
         settings.appDeviceSelectionMode.removeValue(forKey: identifier)
         settings.appSelectedDeviceUIDs.removeValue(forKey: identifier)
+        settings.appBalances.removeValue(forKey: identifier)
+        settings.appTrackLeveler.removeValue(forKey: identifier)
         scheduleSave()
     }
 
@@ -722,6 +722,8 @@ final class SettingsManager {
             .union(settings.appEQSettings.keys)
             .union(settings.appDeviceSelectionMode.keys)
             .union(settings.appSelectedDeviceUIDs.keys)
+            .union(settings.appBalances.keys)
+            .union(settings.appTrackLeveler.keys)
 
         var pruned = 0
         for identifier in allIdentifiers {
@@ -738,6 +740,8 @@ final class SettingsManager {
             let eq = settings.appEQSettings[identifier]
             let selectionMode = settings.appDeviceSelectionMode[identifier]
             let selectedUIDs = settings.appSelectedDeviceUIDs[identifier]
+            let balance = settings.appBalances[identifier]
+            let leveler = settings.appTrackLeveler[identifier]
 
             let boost = settings.appBoosts[identifier]
 
@@ -747,9 +751,12 @@ final class SettingsManager {
             let isDefaultEQ = eq == nil || eq == .flat
             let isDefaultSelectionMode = selectionMode == nil
             let isDefaultSelectedUIDs = selectedUIDs == nil || selectedUIDs?.isEmpty == true
+            let isDefaultBalance = balance == nil || abs(balance!) < 0.001
+            let isDefaultLeveler = leveler == nil || leveler?.isDefault == true
 
             guard isDefaultVolume && isDefaultBoost && isDefaultMute && isDefaultEQ
-                    && isDefaultSelectionMode && isDefaultSelectedUIDs else {
+                    && isDefaultSelectionMode && isDefaultSelectedUIDs
+                    && isDefaultBalance && isDefaultLeveler else {
                 continue
             }
 
@@ -760,6 +767,8 @@ final class SettingsManager {
             settings.appEQSettings.removeValue(forKey: identifier)
             settings.appDeviceSelectionMode.removeValue(forKey: identifier)
             settings.appSelectedDeviceUIDs.removeValue(forKey: identifier)
+            settings.appBalances.removeValue(forKey: identifier)
+            settings.appTrackLeveler.removeValue(forKey: identifier)
             pruned += 1
         }
 
@@ -884,6 +893,26 @@ final class SettingsManager {
 
     var allAppBalances: [String: Float] {
         settings.appBalances
+    }
+
+    // MARK: - Per-App Track Leveler
+
+    func getTrackLevelerSettings(for identifier: String) -> TrackLevelerSettings {
+        settings.appTrackLeveler[identifier] ?? .default
+    }
+
+    func setTrackLevelerSettings(_ leveler: TrackLevelerSettings, for identifier: String) {
+        let validated = leveler.validated()
+        if validated.isDefault {
+            settings.appTrackLeveler.removeValue(forKey: identifier)
+        } else {
+            settings.appTrackLeveler[identifier] = validated
+        }
+        scheduleSave()
+    }
+
+    var allAppTrackLeveler: [String: TrackLevelerSettings] {
+        settings.appTrackLeveler
     }
 
     // MARK: - Quick Configs (Audio Scenes)
@@ -1088,6 +1117,7 @@ final class SettingsManager {
         settings.deviceAudioProcessing.removeAll()
         settings.deviceParametricEQ.removeAll()
         settings.appBalances.removeAll()
+        settings.appTrackLeveler.removeAll()
         settings.audioScenes.removeAll()
         settings.activeAudioSceneID = nil
 

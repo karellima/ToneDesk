@@ -125,7 +125,8 @@ final class ProcessTapController: ProcessTapControlling {
     private nonisolated(unsafe) var eqProcessor: EQProcessor?
     private nonisolated(unsafe) var autoEQProcessor: AutoEQProcessor?
     private nonisolated(unsafe) var loudnessCompensator: LoudnessCompensator?
-    private nonisolated(unsafe) var loudnessEqualizerProcessor: LoudnessEqualizer?
+    private nonisolated(unsafe) var trackLevelerProcessor: TrackLeveler?
+    private nonisolated(unsafe) var lookaheadLimiterProcessor: LookaheadLimiter?
     /// Last effective loudness volume (device × app) passed to updateLoudnessCompensation.
     /// Used by createSecondaryTap to initialize secondary compensator with the correct volume.
     private var _lastLoudnessVolume: Float = 1.0
@@ -135,7 +136,8 @@ final class ProcessTapController: ProcessTapControlling {
     private nonisolated(unsafe) var secondaryEQProcessor: EQProcessor?
     private nonisolated(unsafe) var secondaryAutoEQProcessor: AutoEQProcessor?
     private nonisolated(unsafe) var secondaryLoudnessCompensator: LoudnessCompensator?
-    private nonisolated(unsafe) var secondaryLoudnessEqualizerProcessor: LoudnessEqualizer?
+    private nonisolated(unsafe) var secondaryTrackLevelerProcessor: TrackLeveler?
+    private nonisolated(unsafe) var secondaryLookaheadLimiterProcessor: LookaheadLimiter?
 
     /// RT-safe stereo processing state (combined app + device balance, mono downmix, L/R swap).
     private let _stereoLeftGainBits = Atomic<UInt32>(Float(1.0).bitPattern)
@@ -274,24 +276,74 @@ final class ProcessTapController: ProcessTapControlling {
         }
     }
 
-    func updateLoudnessEqualization(_ settings: LoudnessEqualizerSettings) {
+    var trackLevelerStatus: TrackLevelerStatus {
+        trackLevelerProcessor?.currentStatus ?? .disabled
+    }
+
+    func updateTrackLeveler(_ settings: TrackLevelerSettings) {
+        let validated = settings.validated()
+
         // Atomic swap pattern: create new instance, swap pointer, defer-destroy old.
-        // LoudnessEqualizer is immutable after init — no runtime mutation methods.
-        // This eliminates the data race between main-thread settings changes and
-        // RT-thread process() calls.
+        // TrackLeveler is immutable in configuration after init — no main-thread mutation.
         if let sampleRate = try? primaryResources.aggregateDeviceID.readNominalSampleRate() {
-            let newProcessor = LoudnessEqualizer(settings: settings, sampleRate: Float(sampleRate))
-            let old = loudnessEqualizerProcessor
-            loudnessEqualizerProcessor = newProcessor
-            if let old {
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) { _ = old }
+            let oldLeveler = trackLevelerProcessor
+            let oldLimiter = lookaheadLimiterProcessor
+
+            if validated.isEnabled {
+                let seed: TrackLeveler.SeedPolicy
+                if let oldLeveler, oldLeveler.isEnabled {
+                    seed = .retarget(oldLeveler.currentSnapshot)
+                } else {
+                    seed = .coldStart
+                }
+                trackLevelerProcessor = TrackLeveler(settings: validated, sampleRate: sampleRate, seed: seed)
+                if oldLimiter == nil {
+                    lookaheadLimiterProcessor = LookaheadLimiter(sampleRate: Float(sampleRate))
+                }
+            } else {
+                trackLevelerProcessor = nil
+                lookaheadLimiterProcessor = nil
+            }
+
+            let retainedLimiter = validated.isEnabled ? nil : oldLimiter
+            if oldLeveler != nil || retainedLimiter != nil {
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
+                    _ = oldLeveler
+                    _ = retainedLimiter
+                }
             }
         }
-        if let secondary = secondaryLoudnessEqualizerProcessor,
+
+        if secondaryResources.isActive,
            let sampleRate = try? secondaryResources.aggregateDeviceID.readNominalSampleRate() {
-            let newSecondary = LoudnessEqualizer(settings: settings, sampleRate: Float(sampleRate))
-            secondaryLoudnessEqualizerProcessor = newSecondary
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) { _ = secondary }
+            let oldSecondaryLeveler = secondaryTrackLevelerProcessor
+            let oldSecondaryLimiter = secondaryLookaheadLimiterProcessor
+
+            if validated.isEnabled {
+                let seed: TrackLeveler.SeedPolicy
+                if let oldSecondaryLeveler, oldSecondaryLeveler.isEnabled {
+                    seed = .retarget(oldSecondaryLeveler.currentSnapshot)
+                } else if let primary = trackLevelerProcessor, primary.isEnabled {
+                    seed = .preserveExact(primary.currentSnapshot)
+                } else {
+                    seed = .coldStart
+                }
+                secondaryTrackLevelerProcessor = TrackLeveler(settings: validated, sampleRate: sampleRate, seed: seed)
+                if oldSecondaryLimiter == nil {
+                    secondaryLookaheadLimiterProcessor = LookaheadLimiter(sampleRate: Float(sampleRate))
+                }
+            } else {
+                secondaryTrackLevelerProcessor = nil
+                secondaryLookaheadLimiterProcessor = nil
+            }
+
+            let retainedLimiter = validated.isEnabled ? nil : oldSecondaryLimiter
+            if oldSecondaryLeveler != nil || retainedLimiter != nil {
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
+                    _ = oldSecondaryLeveler
+                    _ = retainedLimiter
+                }
+            }
         }
     }
 
@@ -447,7 +499,12 @@ final class ProcessTapController: ProcessTapControlling {
         guard activated, let primaryUID = currentDeviceUIDs.first else { return }
         guard primaryResources.tapDescription != nil else { throw CrossfadeError.noTapDescription }
         logger.info("[RATE] \(self.app.name): recreating aggregate at new rate")
-        try await performDestructiveDeviceSwitch(to: primaryUID, allDeviceUIDs: currentDeviceUIDs, sourceAlreadySilent: true)
+        try await performDestructiveDeviceSwitch(
+            to: primaryUID,
+            allDeviceUIDs: currentDeviceUIDs,
+            sourceAlreadySilent: true,
+            isSampleRateChange: true
+        )
     }
 
     private func preferredStereoChannels(for deviceUID: String?) -> (left: Int, right: Int) {
@@ -658,7 +715,14 @@ final class ProcessTapController: ProcessTapControlling {
 
         eqProcessor = EQProcessor(sampleRate: sampleRate)
         autoEQProcessor = AutoEQProcessor(sampleRate: sampleRate)
-        loudnessEqualizerProcessor = LoudnessEqualizer(settings: initial.loudnessEqualizerSettings, sampleRate: Float(sampleRate))
+        let validatedLeveler = initial.trackLevelerSettings.validated()
+        if validatedLeveler.isEnabled {
+            trackLevelerProcessor = TrackLeveler(settings: validatedLeveler, sampleRate: sampleRate, seed: .coldStart)
+            lookaheadLimiterProcessor = LookaheadLimiter(sampleRate: Float(sampleRate))
+        } else {
+            trackLevelerProcessor = nil
+            lookaheadLimiterProcessor = nil
+        }
         loudnessCompensator = LoudnessCompensator(sampleRate: sampleRate)
 
         // Apply persisted state to fresh processors before AudioDeviceStart so the
@@ -882,7 +946,8 @@ final class ProcessTapController: ProcessTapControlling {
         secondaryEQProcessor = nil
         secondaryAutoEQProcessor = nil
         secondaryLoudnessCompensator = nil
-        secondaryLoudnessEqualizerProcessor = nil
+        secondaryTrackLevelerProcessor = nil
+        secondaryLookaheadLimiterProcessor = nil
         _invalidating = false
     }
 
@@ -1048,8 +1113,17 @@ final class ProcessTapController: ProcessTapControlling {
         }
         secondaryAutoEQProcessor = secAutoEQ
 
-        let secLoudnessEqualizer = LoudnessEqualizer(settings: loudnessEqualizerProcessor?.currentSettings ?? LoudnessEqualizerSettings(), sampleRate: Float(sampleRate))
-        secondaryLoudnessEqualizerProcessor = secLoudnessEqualizer
+        if let primaryLeveler = trackLevelerProcessor, primaryLeveler.isEnabled {
+            secondaryTrackLevelerProcessor = TrackLeveler(
+                settings: primaryLeveler.settings,
+                sampleRate: sampleRate,
+                seed: .preserveExact(primaryLeveler.currentSnapshot)
+            )
+            secondaryLookaheadLimiterProcessor = LookaheadLimiter(sampleRate: Float(sampleRate))
+        } else {
+            secondaryTrackLevelerProcessor = nil
+            secondaryLookaheadLimiterProcessor = nil
+        }
 
         let secLoudness = LoudnessCompensator(sampleRate: sampleRate)
         secLoudness.updateForVolume(_lastLoudnessVolume)
@@ -1098,7 +1172,8 @@ final class ProcessTapController: ProcessTapControlling {
         secondaryEQProcessor = nil
         secondaryAutoEQProcessor = nil
         secondaryLoudnessCompensator = nil
-        secondaryLoudnessEqualizerProcessor = nil
+        secondaryTrackLevelerProcessor = nil
+        secondaryLookaheadLimiterProcessor = nil
     }
 
     private func promoteSecondaryToPrimary() {
@@ -1116,25 +1191,29 @@ final class ProcessTapController: ProcessTapControlling {
         let oldEQ = eqProcessor
         let oldAutoEQ = autoEQProcessor
         let oldLoudness = loudnessCompensator
-        let oldLoudnessEqualizer = loudnessEqualizerProcessor
+        let oldTrackLeveler = trackLevelerProcessor
+        let oldLookaheadLimiter = lookaheadLimiterProcessor
         eqProcessor = secondaryEQProcessor
         autoEQProcessor = secondaryAutoEQProcessor
         loudnessCompensator = secondaryLoudnessCompensator
-        loudnessEqualizerProcessor = secondaryLoudnessEqualizerProcessor
+        trackLevelerProcessor = secondaryTrackLevelerProcessor
+        lookaheadLimiterProcessor = secondaryLookaheadLimiterProcessor
         secondaryEQProcessor = nil
         secondaryAutoEQProcessor = nil
         secondaryLoudnessCompensator = nil
-        secondaryLoudnessEqualizerProcessor = nil
+        secondaryTrackLevelerProcessor = nil
+        secondaryLookaheadLimiterProcessor = nil
 
         // Deferred cleanup: hold old processors alive briefly so any in-flight RT callback
         // that read the pointer before the swap finishes its buffer without accessing freed memory.
         // 0.5s is conservative — audio callbacks run at ~5ms intervals.
-        if oldEQ != nil || oldAutoEQ != nil || oldLoudness != nil || oldLoudnessEqualizer != nil {
+        if oldEQ != nil || oldAutoEQ != nil || oldLoudness != nil || oldTrackLeveler != nil || oldLookaheadLimiter != nil {
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
                 _ = oldEQ
                 _ = oldAutoEQ
                 _ = oldLoudness
-                _ = oldLoudnessEqualizer
+                _ = oldTrackLeveler
+                _ = oldLookaheadLimiter
             }
         }
 
@@ -1157,7 +1236,12 @@ final class ProcessTapController: ProcessTapControlling {
     /// Performs a destructive (non-crossfade) device switch with silence padding.
     /// - Parameter sourceAlreadySilent: If true (e.g. source device disconnected), skips the
     ///   pre-switch silence wait and uses a shorter post-switch settle time.
-    private func performDestructiveDeviceSwitch(to primaryDeviceUID: String, allDeviceUIDs: [String]? = nil, sourceAlreadySilent: Bool = false) async throws {
+    private func performDestructiveDeviceSwitch(
+        to primaryDeviceUID: String,
+        allDeviceUIDs: [String]? = nil,
+        sourceAlreadySilent: Bool = false,
+        isSampleRateChange: Bool = false
+    ) async throws {
         let deviceUIDs = allDeviceUIDs ?? [primaryDeviceUID]
         let originalVolume = _volume
 
@@ -1172,7 +1256,7 @@ final class ProcessTapController: ProcessTapControlling {
             try await Task.sleep(for: .milliseconds(100))
         }
 
-        try performDeviceSwitch(to: deviceUIDs)
+        try performDeviceSwitch(to: deviceUIDs, isSampleRateChange: isSampleRateChange)
 
         _primaryCurrentVolume = 0
         _volume = 0
@@ -1191,7 +1275,7 @@ final class ProcessTapController: ProcessTapControlling {
         logger.info("[SWITCH-DESTROY] Complete")
     }
 
-    private func performDeviceSwitch(to outputUIDs: [String]) throws {
+    private func performDeviceSwitch(to outputUIDs: [String], isSampleRateChange: Bool = false) throws {
         precondition(!outputUIDs.isEmpty, "Must have at least one output device")
 
         var newResources = TapResources()
@@ -1266,18 +1350,36 @@ final class ProcessTapController: ProcessTapControlling {
 
         if let deviceSampleRate = try? primaryResources.aggregateDeviceID.readNominalSampleRate() {
             rampCoefficient = 1 - exp(-1 / (Float(deviceSampleRate) * 0.030))
+            _outputGateRampSamples = Float(deviceSampleRate) * 0.040
+            _outputGateSilenceHoldSamples = Int32(deviceSampleRate * 0.200)
             eqProcessor?.updateSampleRate(deviceSampleRate)
             autoEQProcessor?.updateSampleRate(deviceSampleRate)
             loudnessCompensator?.updateSampleRate(deviceSampleRate)
 
-            // LoudnessEqualizer is immutable — swap to new instance at new sample rate
-            if let oldLE = loudnessEqualizerProcessor {
-                let newLE = LoudnessEqualizer(
-                    settings: oldLE.currentSettings,
-                    sampleRate: Float(deviceSampleRate)
+            // TrackLeveler and LookaheadLimiter are immutable in sample rate — swap to fresh
+            // instances at the new sample rate with 0.5 s deferred cleanup.
+            let oldLeveler = trackLevelerProcessor
+            let oldLimiter = lookaheadLimiterProcessor
+            if let oldLeveler, oldLeveler.isEnabled {
+                let snap = oldLeveler.currentSnapshot
+                let seed: TrackLeveler.SeedPolicy = isSampleRateChange
+                    ? .softUnlock(previousGainDB: snap.gainDB)
+                    : .preserveExact(snap)
+                trackLevelerProcessor = TrackLeveler(
+                    settings: oldLeveler.settings,
+                    sampleRate: deviceSampleRate,
+                    seed: seed
                 )
-                loudnessEqualizerProcessor = newLE
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) { _ = oldLE }
+                lookaheadLimiterProcessor = LookaheadLimiter(sampleRate: Float(deviceSampleRate))
+            } else {
+                trackLevelerProcessor = nil
+                lookaheadLimiterProcessor = nil
+            }
+            if oldLeveler != nil || oldLimiter != nil {
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
+                    _ = oldLeveler
+                    _ = oldLimiter
+                }
             }
         }
     }
@@ -1394,7 +1496,8 @@ final class ProcessTapController: ProcessTapControlling {
         currentVol: inout Float,
         eqProc: EQProcessor?,
         autoEQProc: AutoEQProcessor?,
-        loudnessEqualizerProc: LoudnessEqualizer?,
+        trackLevelerProc: TrackLeveler? = nil,
+        lookaheadLimiterProc: LookaheadLimiter? = nil,
         loudnessCompensatorProc: LoudnessCompensator?,
         stereoSwapChannels: Bool = false,
         stereoIsMono: Bool = false,
@@ -1446,15 +1549,29 @@ final class ProcessTapController: ProcessTapControlling {
 
             let eq = eqProc  // Parameter read — each callback passes its own processor
             let eqCanProcessStereoInterleaved = (inputChannels == 2 && outputChannels == 2)
+            // Stateful leveler & lookahead limiter advance only on primary stream (outputIndex == 0).
+            let leveler: TrackLeveler? = (outputIndex == 0 && (trackLevelerProc?.isEnabled ?? false)) ? trackLevelerProc : nil
+            let limiter: LookaheadLimiter? = (outputIndex == 0) ? lookaheadLimiterProc : nil
 
             if inputChannels == outputChannels {
                 let sampleCount = frameCount * inputChannels
-                for frame in 0..<frameCount {
-                    currentVol += (targetVol - currentVol) * rampCoefficient
-                    let gain = currentVol * crossfadeMultiplier * outputGateMultiplier
-                    let base = frame * inputChannels
-                    for ch in 0..<inputChannels {
-                        outputSamples[base + ch] = inputSamples[base + ch] * gain
+                if inputChannels >= 2 {
+                    for frame in 0..<frameCount {
+                        currentVol += (targetVol - currentVol) * rampCoefficient
+                        let base = frame * inputChannels
+                        let levelerGain = leveler?.processFrameGain(left: inputSamples[base], right: inputSamples[base + 1]) ?? 1.0
+                        let gain = currentVol * crossfadeMultiplier * outputGateMultiplier * levelerGain
+                        for ch in 0..<inputChannels {
+                            outputSamples[base + ch] = inputSamples[base + ch] * gain
+                        }
+                    }
+                } else {
+                    for frame in 0..<frameCount {
+                        currentVol += (targetVol - currentVol) * rampCoefficient
+                        let s = inputSamples[frame]
+                        let levelerGain = leveler?.processFrameGain(left: s, right: s) ?? 1.0
+                        let gain = currentVol * crossfadeMultiplier * outputGateMultiplier * levelerGain
+                        outputSamples[frame] = s * gain
                     }
                 }
                 if sampleCount < outputSampleCount {
@@ -1463,11 +1580,14 @@ final class ProcessTapController: ProcessTapControlling {
             } else if inputChannels == 2 && outputChannels > 2 {
                 for frame in 0..<frameCount {
                     currentVol += (targetVol - currentVol) * rampCoefficient
-                    let gain = currentVol * crossfadeMultiplier * outputGateMultiplier
                     let inBase = frame * 2
+                    let inL = inputSamples[inBase]
+                    let inR = inputSamples[inBase + 1]
+                    let levelerGain = leveler?.processFrameGain(left: inL, right: inR) ?? 1.0
+                    let gain = currentVol * crossfadeMultiplier * outputGateMultiplier * levelerGain
                     let outBase = frame * outputChannels
-                    let left = inputSamples[inBase] * gain
-                    let right = inputSamples[inBase + 1] * gain
+                    let left = inL * gain
+                    let right = inR * gain
 
                     for ch in 0..<outputChannels {
                         outputSamples[outBase + ch] = 0
@@ -1482,8 +1602,10 @@ final class ProcessTapController: ProcessTapControlling {
             } else if inputChannels == 1 && outputChannels > 1 {
                 for frame in 0..<frameCount {
                     currentVol += (targetVol - currentVol) * rampCoefficient
-                    let gain = currentVol * crossfadeMultiplier * outputGateMultiplier
-                    let sample = inputSamples[frame] * gain
+                    let s = inputSamples[frame]
+                    let levelerGain = leveler?.processFrameGain(left: s, right: s) ?? 1.0
+                    let gain = currentVol * crossfadeMultiplier * outputGateMultiplier * levelerGain
+                    let sample = s * gain
                     let outBase = frame * outputChannels
 
                     for ch in 0..<outputChannels {
@@ -1499,8 +1621,11 @@ final class ProcessTapController: ProcessTapControlling {
             } else {
                 for frame in 0..<frameCount {
                     currentVol += (targetVol - currentVol) * rampCoefficient
-                    let gain = currentVol * crossfadeMultiplier * outputGateMultiplier
                     let inBase = frame * inputChannels
+                    let inL = inputSamples[inBase]
+                    let inR = inputChannels >= 2 ? inputSamples[inBase + 1] : inL
+                    let levelerGain = leveler?.processFrameGain(left: inL, right: inR) ?? 1.0
+                    let gain = currentVol * crossfadeMultiplier * outputGateMultiplier * levelerGain
                     let outBase = frame * outputChannels
                     let copiedChannels = min(inputChannels, outputChannels)
                     for ch in 0..<copiedChannels {
@@ -1527,11 +1652,6 @@ final class ProcessTapController: ProcessTapControlling {
                 autoEQProc.process(input: outputSamples, output: outputSamples, frameCount: frameCount)
             }
 
-            // Loudness Equalization (before loudness compensation)
-            if let loudnessEqualizerProc, loudnessEqualizerProc.isEnabled, eqCanProcessStereoInterleaved {
-                loudnessEqualizerProc.process(input: UnsafePointer(outputSamples), output: outputSamples, frameCount: frameCount, channelCount: outputChannels)
-            }
-
             // Loudness compensation (after all EQ, before limiting)
             if let loudnessCompensatorProc, loudnessCompensatorProc.isEnabled, eqCanProcessStereoInterleaved {
                 loudnessCompensatorProc.process(input: outputSamples, output: outputSamples, frameCount: frameCount)
@@ -1553,7 +1673,23 @@ final class ProcessTapController: ProcessTapControlling {
             }
 
             let writtenSampleCount = frameCount * outputChannels
-            SoftLimiter.processBuffer(outputSamples, sampleCount: writtenSampleCount)
+            if let limiter {
+                if outputChannels == 1 {
+                    limiter.processMono(buffer: outputSamples, frameCount: frameCount)
+                } else if inputChannels <= 2 && outputChannels >= 2 {
+                    limiter.process(
+                        buffer: outputSamples,
+                        frameCount: frameCount,
+                        channelStride: outputChannels,
+                        leftChannel: safeLeft,
+                        rightChannel: safeRight
+                    )
+                } else {
+                    SoftLimiter.processBuffer(outputSamples, sampleCount: writtenSampleCount)
+                }
+            } else {
+                SoftLimiter.processBuffer(outputSamples, sampleCount: writtenSampleCount)
+            }
         }
     }
 
@@ -1621,7 +1757,7 @@ final class ProcessTapController: ProcessTapControlling {
             if totalSamplesThisBuffer == 0 {
                 totalSamplesThisBuffer = sampleCount / channels
             }
-            for i in stride(from: 0, to: sampleCount, by: channels) {
+            for i in 0..<sampleCount {
                 let absSample = abs(inputSamples[i])
                 if absSample > maxPeak { maxPeak = absSample }
             }
@@ -1659,6 +1795,12 @@ final class ProcessTapController: ProcessTapControlling {
         }
 
         if _isMuted {
+            if isPrimary {
+                trackLevelerProcessor?.analyzeMutedBuffer(inputBuffers: inputBuffers)
+                lookaheadLimiterProcessor?.resetOnMute()
+            } else {
+                secondaryLookaheadLimiterProcessor?.resetOnMute()
+            }
             for buf in outputBuffers {
                 if let data = buf.mData { memset(data, 0, Int(buf.mDataByteSize)) }
             }
@@ -1673,7 +1815,8 @@ final class ProcessTapController: ProcessTapControlling {
         let stereoRight: Int
         let eqProc: EQProcessor?
         let autoEQProc: AutoEQProcessor?
-        let loudnessEqualizerProc: LoudnessEqualizer?
+        let trackLevelerProc: TrackLeveler?
+        let lookaheadLimiterProc: LookaheadLimiter?
         let loudnessCompensatorProc: LoudnessCompensator?
 
         if isPrimary {
@@ -1687,7 +1830,8 @@ final class ProcessTapController: ProcessTapControlling {
             stereoRight = _primaryPreferredStereoRightChannel
             eqProc = eqProcessor
             autoEQProc = autoEQProcessor
-            loudnessEqualizerProc = loudnessEqualizerProcessor
+            trackLevelerProc = trackLevelerProcessor
+            lookaheadLimiterProc = lookaheadLimiterProcessor
             loudnessCompensatorProc = loudnessCompensator
         } else {
             currentVol = _secondaryCurrentVolume
@@ -1699,7 +1843,8 @@ final class ProcessTapController: ProcessTapControlling {
             stereoRight = _secondaryPreferredStereoRightChannel
             eqProc = secondaryEQProcessor
             autoEQProc = secondaryAutoEQProcessor
-            loudnessEqualizerProc = secondaryLoudnessEqualizerProcessor
+            trackLevelerProc = secondaryTrackLevelerProcessor
+            lookaheadLimiterProc = secondaryLookaheadLimiterProcessor
             loudnessCompensatorProc = secondaryLoudnessCompensator
         }
 
@@ -1720,7 +1865,8 @@ final class ProcessTapController: ProcessTapControlling {
             currentVol: &currentVol,
             eqProc: eqProc,
             autoEQProc: autoEQProc,
-            loudnessEqualizerProc: loudnessEqualizerProc,
+            trackLevelerProc: trackLevelerProc,
+            lookaheadLimiterProc: lookaheadLimiterProc,
             loudnessCompensatorProc: loudnessCompensatorProc,
             stereoSwapChannels: stereoSwap,
             stereoIsMono: stereoMono,

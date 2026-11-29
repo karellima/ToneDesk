@@ -23,7 +23,8 @@ protocol ProcessTapControlling: AnyObject, Sendable {
     func updateAutoEQProfile(_ profile: AutoEQProfile?)
     func setAutoEQPreampEnabled(_ enabled: Bool)
     func updateLoudnessCompensation(volume: Float, enabled: Bool)
-    func updateLoudnessEqualization(_ settings: LoudnessEqualizerSettings)
+    func updateTrackLeveler(_ settings: TrackLevelerSettings)
+    var trackLevelerStatus: TrackLevelerStatus { get }
     func updateStereoProcessing(appBalance: Float, deviceProcessing: DeviceAudioProcessingSettings)
     func switchDevice(to newDeviceUID: String, preferredTapSourceDeviceUID: String?, sourceDeviceDead: Bool) async throws
     func updateDevices(to newDeviceUIDs: [String], preferredTapSourceDeviceUID: String?, sourceDeviceDead: Bool) async throws
@@ -68,4 +69,6 @@ extension ProcessTapControlling {
     func updateStereoProcessing(appBalance: Float, deviceProcessing: DeviceAudioProcessingSettings) {
         // Default no-op for mocks that don't override
     }
+
+    var trackLevelerStatus: TrackLevelerStatus { .disabled }
 }

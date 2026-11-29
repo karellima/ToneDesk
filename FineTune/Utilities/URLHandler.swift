@@ -16,6 +16,10 @@ protocol URLHandlerEngine {
     func setVolumeForInactive(identifier: String, to volume: Float)
     func setMuteForInactive(identifier: String, to muted: Bool)
     func getMuteForInactive(identifier: String) -> Bool
+    func setTrackLeveler(_ settings: TrackLevelerSettings, for app: AudioApp)
+    func getTrackLeveler(for app: AudioApp) -> TrackLevelerSettings
+    func setTrackLevelerForInactive(_ settings: TrackLevelerSettings, identifier: String)
+    func getTrackLevelerForInactive(identifier: String) -> TrackLevelerSettings
 }
 
 /// Handles URL scheme actions for ToneDesk (tonedesk://...)
@@ -54,6 +58,10 @@ final class URLHandler {
         // Other actions
         case "set-device":
             handleSetDevice(queryItems: queryItems)
+        case "set-leveler":
+            handleSetLeveler(queryItems: queryItems)
+        case "toggle-leveler":
+            handleToggleLeveler(queryItems: queryItems)
         case "reset":
             handleReset(queryItems: queryItems)
         default:
@@ -284,6 +292,104 @@ final class URLHandler {
                     audioEngine.setMuteForInactive(identifier: identifier, to: false)
                     logger.info("Reset inactive app \(identifier) to 100% (unmuted)")
                 }
+            }
+        }
+    }
+
+    /// Set track-aware BS.1770-4 leveler state for one or more apps.
+    /// URL format: tonedesk://set-leveler?app=com.qobuz.desktop&enabled=true&target=-16
+    private func handleSetLeveler(queryItems: [URLQueryItem]) {
+        struct Entry {
+            let identifier: String
+            var enabled: Bool
+            var targetLUFS: Float?
+        }
+
+        var entries: [Entry] = []
+        var currentApp: String?
+
+        for item in queryItems {
+            switch item.name.lowercased() {
+            case "app":
+                currentApp = item.value
+            case "enabled":
+                guard let app = currentApp else {
+                    logger.warning("set-leveler: enabled parameter without preceding app")
+                    continue
+                }
+                guard let str = item.value, let enabled = parseBool(str) else {
+                    logger.warning("set-leveler: invalid enabled value '\(item.value ?? "nil")' for app \(app)")
+                    currentApp = nil
+                    continue
+                }
+                entries.append(Entry(identifier: app, enabled: enabled, targetLUFS: nil))
+                currentApp = nil
+            case "target":
+                guard let str = item.value, let target = Float(str), target.isFinite else {
+                    logger.warning("set-leveler: invalid target LUFS '\(item.value ?? "nil")'")
+                    continue
+                }
+                if let lastIdx = entries.indices.last {
+                    entries[lastIdx].targetLUFS = target
+                }
+            default:
+                continue
+            }
+        }
+
+        if let trailing = currentApp {
+            logger.warning("set-leveler: trailing app '\(trailing)' without enabled parameter")
+        }
+
+        guard !entries.isEmpty else {
+            logger.error("set-leveler: No valid app/enabled pairs found")
+            return
+        }
+
+        for entry in entries {
+            if let app = findApp(by: entry.identifier) {
+                var updated = audioEngine.getTrackLeveler(for: app)
+                updated.isEnabled = entry.enabled
+                if let target = entry.targetLUFS {
+                    updated.targetLUFS = target
+                }
+                audioEngine.setTrackLeveler(updated.validated(), for: app)
+                logger.info("Set Track Leveler for \(app.name) enabled=\(entry.enabled)")
+            } else {
+                var updated = audioEngine.getTrackLevelerForInactive(identifier: entry.identifier)
+                updated.isEnabled = entry.enabled
+                if let target = entry.targetLUFS {
+                    updated.targetLUFS = target
+                }
+                audioEngine.setTrackLevelerForInactive(updated.validated(), identifier: entry.identifier)
+                logger.info("Set Track Leveler for inactive app \(entry.identifier) enabled=\(entry.enabled)")
+            }
+        }
+    }
+
+    /// Toggle track-aware BS.1770-4 leveler for one or more apps.
+    /// URL format: tonedesk://toggle-leveler?app=com.qobuz.desktop
+    private func handleToggleLeveler(queryItems: [URLQueryItem]) {
+        let identifiers = queryItems
+            .filter { $0.name.lowercased() == "app" }
+            .compactMap { $0.value }
+
+        guard !identifiers.isEmpty else {
+            logger.error("toggle-leveler: No app identifiers provided")
+            return
+        }
+
+        for identifier in identifiers {
+            if let app = findApp(by: identifier) {
+                var updated = audioEngine.getTrackLeveler(for: app)
+                updated.isEnabled.toggle()
+                audioEngine.setTrackLeveler(updated, for: app)
+                logger.info("Toggled Track Leveler for \(app.name) to \(updated.isEnabled)")
+            } else {
+                var updated = audioEngine.getTrackLevelerForInactive(identifier: identifier)
+                updated.isEnabled.toggle()
+                audioEngine.setTrackLevelerForInactive(updated, identifier: identifier)
+                logger.info("Toggled Track Leveler for inactive app \(identifier) to \(updated.isEnabled)")
             }
         }
     }

@@ -525,6 +525,14 @@ final class AudioEngine {
         appListCoordinator.setEQSettingsForInactive(settings, identifier: identifier)
     }
 
+    func getTrackLevelerForInactive(identifier: String) -> TrackLevelerSettings {
+        appListCoordinator.getTrackLevelerForInactive(identifier: identifier)
+    }
+
+    func setTrackLevelerForInactive(_ settings: TrackLevelerSettings, identifier: String) {
+        appListCoordinator.setTrackLevelerForInactive(settings, identifier: identifier)
+    }
+
     func getDeviceRoutingForInactive(identifier: String) -> String? {
         appListCoordinator.getDeviceRoutingForInactive(identifier: identifier)
     }
@@ -632,6 +640,7 @@ final class AudioEngine {
             tap.updateEQSettings(.flat)
             tap.updateAutoEQProfile(nil)
             tap.updateLoudnessCompensation(volume: effectiveLoudnessVolume(for: tap), enabled: false)
+            tap.updateTrackLeveler(.default)
         }
 
         // 6. Re-apply from clean settings (re-establishes routing to system default)
@@ -805,12 +814,18 @@ final class AudioEngine {
         }
     }
 
-    func setLoudnessEqualizationEnabled(_ enabled: Bool) {
-        var settings = LoudnessEqualizerSettings()
-        settings.enabled = enabled
-        for tap in taps.values {
-            tap.updateLoudnessEqualization(settings)
-        }
+    func getTrackLeveler(for app: AudioApp) -> TrackLevelerSettings {
+        settingsManager.getTrackLevelerSettings(for: app.persistenceIdentifier)
+    }
+
+    func setTrackLeveler(_ settings: TrackLevelerSettings, for app: AudioApp) {
+        let validated = settings.validated()
+        settingsManager.setTrackLevelerSettings(validated, for: app.persistenceIdentifier)
+        taps[app.id]?.updateTrackLeveler(validated)
+    }
+
+    func getTrackLevelerStatus(for app: AudioApp) -> TrackLevelerStatus {
+        taps[app.id]?.trackLevelerStatus ?? .disabled
     }
 
     /// Apply AutoEQ profile to all taps currently routed to the given device.
@@ -872,15 +887,13 @@ final class AudioEngine {
     }
 
     private func tapInitialState(forApp app: AudioApp, primaryDeviceUID: String, deviceVolume: Float) -> TapInitialState {
-        var loudnessEqSettings = LoudnessEqualizerSettings()
-        loudnessEqSettings.enabled = settingsManager.appSettings.loudnessEqualizationEnabled
-        return TapInitialState(
+        TapInitialState(
             eqSettings: settingsManager.getEQSettings(for: app.persistenceIdentifier),
             autoEQProfile: autoEQProfileForActivation(deviceUID: primaryDeviceUID),
             autoEQPreampEnabled: settingsManager.autoEQPreampEnabled,
             loudnessVolume: deviceVolume * volumeState.getVolume(for: app.id),
             loudnessCompensationEnabled: settingsManager.appSettings.loudnessCompensationEnabled,
-            loudnessEqualizerSettings: loudnessEqSettings,
+            trackLevelerSettings: settingsManager.getTrackLevelerSettings(for: app.persistenceIdentifier),
             appBalance: settingsManager.getAppBalance(for: app.persistenceIdentifier),
             deviceProcessing: settingsManager.getDeviceAudioProcessing(for: primaryDeviceUID)
         )
