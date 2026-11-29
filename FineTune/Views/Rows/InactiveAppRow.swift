@@ -34,6 +34,10 @@ struct InactiveAppRow: View {
     let onSavePreset: (String, EQSettings) -> Void
     let onDeleteUserPreset: (UUID) -> Void
     let onRenameUserPreset: (UUID, String) -> Void
+    let appBalance: Float
+    let onBalanceChange: ((Float) -> Void)?
+    let trackLevelerSettings: TrackLevelerSettings
+    let onTrackLevelerChange: ((TrackLevelerSettings) -> Void)?
     let isEQExpanded: Bool
     let onEQToggle: () -> Void
     let isFocused: Bool
@@ -67,6 +71,10 @@ struct InactiveAppRow: View {
         onSavePreset: @escaping (String, EQSettings) -> Void = { _, _ in },
         onDeleteUserPreset: @escaping (UUID) -> Void = { _ in },
         onRenameUserPreset: @escaping (UUID, String) -> Void = { _, _ in },
+        appBalance: Float = 0.0,
+        onBalanceChange: ((Float) -> Void)? = nil,
+        trackLevelerSettings: TrackLevelerSettings = .default,
+        onTrackLevelerChange: ((TrackLevelerSettings) -> Void)? = nil,
         isEQExpanded: Bool = false,
         onEQToggle: @escaping () -> Void = {},
         isFocused: Bool = false
@@ -97,6 +105,10 @@ struct InactiveAppRow: View {
         self.onSavePreset = onSavePreset
         self.onDeleteUserPreset = onDeleteUserPreset
         self.onRenameUserPreset = onRenameUserPreset
+        self.appBalance = appBalance
+        self.onBalanceChange = onBalanceChange
+        self.trackLevelerSettings = trackLevelerSettings
+        self.onTrackLevelerChange = onTrackLevelerChange
         self.isEQExpanded = isEQExpanded
         self.onEQToggle = onEQToggle
         self.isFocused = isFocused
@@ -125,17 +137,45 @@ struct InactiveAppRow: View {
                         .help(appInfo.displayName)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
 
-                    if let subtitle = DevicePicker.routingSubtitle(
+                    let routingSubtitle = DevicePicker.routingSubtitle(
                         devices: devices,
                         selectedDeviceUID: selectedDeviceUID ?? defaultDeviceUID ?? "",
                         selectedDeviceUIDs: selectedDeviceUIDs,
                         isFollowingDefault: isFollowingDefault,
                         mode: deviceSelectionMode
-                    ) {
-                        Text(subtitle)
-                            .font(.system(size: 9))
-                            .foregroundStyle(DesignTokens.Colors.textTertiary)
-                            .lineLimit(1)
+                    )
+                    let balanceBadge = BalanceSliderRow.compactBadge(for: appBalance)
+                    let showLevelerBadge = trackLevelerSettings.isEnabled
+                    if routingSubtitle != nil || balanceBadge != nil || showLevelerBadge {
+                        HStack(spacing: 4) {
+                            if let routingSubtitle {
+                                Text(routingSubtitle)
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                    .lineLimit(1)
+                            }
+                            if let balanceBadge {
+                                Text(balanceBadge)
+                                    .font(DesignTokens.Typography.eqLabel)
+                                    .foregroundStyle(DesignTokens.Colors.accentPrimary)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 0.5)
+                                    .background(
+                                        Capsule().fill(DesignTokens.Colors.accentPrimary.opacity(0.16))
+                                    )
+                            }
+                            if showLevelerBadge {
+                                Text("LVL")
+                                    .font(DesignTokens.Typography.eqLabel)
+                                    .foregroundStyle(DesignTokens.Colors.accentPrimary)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 0.5)
+                                    .background(
+                                        Capsule().fill(DesignTokens.Colors.accentPrimary.opacity(0.16))
+                                    )
+                                    .accessibilityLabel("Track Leveler enabled")
+                            }
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -161,6 +201,7 @@ struct InactiveAppRow: View {
                     onDeviceModeChange: onDeviceModeChange,
                     onSelectFollowDefault: onSelectFollowDefault,
                     onEQToggle: onEQToggle,
+                    hasActiveProcessing: eqSettings.isEnabled || abs(appBalance) >= 0.01 || trackLevelerSettings.isEnabled,
                     isRowFocused: isFocused
                 )
             }
@@ -184,7 +225,12 @@ struct InactiveAppRow: View {
                 },
                 onSavePreset: onSavePreset,
                 onDeleteUserPreset: onDeleteUserPreset,
-                onRenameUserPreset: onRenameUserPreset
+                onRenameUserPreset: onRenameUserPreset,
+                appBalance: appBalance,
+                onBalanceChange: onBalanceChange,
+                trackLevelerSettings: trackLevelerSettings,
+                trackLevelerStatus: .disabled,
+                onTrackLevelerChange: onTrackLevelerChange
             )
             .padding(.top, DesignTokens.Spacing.sm)
         }

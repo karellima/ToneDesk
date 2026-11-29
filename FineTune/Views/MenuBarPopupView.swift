@@ -1158,6 +1158,13 @@ struct MenuBarPopupView: View {
                 onBalanceChange: { newBalance in
                     audioEngine.setBalance(for: app, to: newBalance)
                 },
+                trackLevelerSettings: audioEngine.getTrackLeveler(for: app),
+                getTrackLevelerStatus: {
+                    audioEngine.getTrackLevelerStatus(for: app)
+                },
+                onTrackLevelerChange: { settings in
+                    audioEngine.setTrackLeveler(settings, for: app)
+                },
                 isEQExpanded: expandedRowID == displayableApp.id,
                 onEQToggle: {
                     toggleEQ(for: displayableApp.id, scrollProxy: scrollProxy)
@@ -1225,6 +1232,14 @@ struct MenuBarPopupView: View {
             },
             onRenameUserPreset: { id, newName in
                 audioEngine.settingsManager.updateUserPreset(id: id, name: newName)
+            },
+            appBalance: audioEngine.getBalanceForInactive(identifier: identifier),
+            onBalanceChange: { newBalance in
+                audioEngine.setBalanceForInactive(identifier: identifier, to: newBalance)
+            },
+            trackLevelerSettings: audioEngine.getTrackLevelerForInactive(identifier: identifier),
+            onTrackLevelerChange: { settings in
+                audioEngine.setTrackLevelerForInactive(settings, identifier: identifier)
             },
             isEQExpanded: expandedRowID == displayableApp.id,
             onEQToggle: {

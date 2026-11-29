@@ -16,18 +16,6 @@ struct AudioTab: View {
     @State private var pendingDeleteScene: AudioScene?
     @State private var pendingOverwriteScene: AudioScene?
 
-    private var unifiedLoudnessToggleBinding: Binding<Bool> {
-        Binding(
-            get: {
-                settings.appSettings.loudnessCompensationEnabled
-                    && settings.appSettings.loudnessEqualizationEnabled
-            },
-            set: { isEnabled in
-                settings.appSettings.setUnifiedLoudnessEnabled(isEnabled)
-            }
-        )
-    }
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
@@ -49,9 +37,6 @@ struct AudioTab: View {
         }
         .onChange(of: settings.appSettings.loudnessCompensationEnabled) { _, newValue in
             audioEngine.setLoudnessCompensationEnabled(newValue)
-        }
-        .onChange(of: settings.appSettings.loudnessEqualizationEnabled) { _, newValue in
-            audioEngine.setLoudnessEqualizationEnabled(newValue)
         }
         .confirmationDialog(
             pendingDeleteScene.map { "Delete “\($0.name)”?" } ?? "Delete Quick Config?",
@@ -110,7 +95,7 @@ struct AudioTab: View {
                 "Loudness Compensation",
                 description: "Boost low frequencies at low volume"
             ) {
-                Toggle("Loudness Compensation", isOn: unifiedLoudnessToggleBinding)
+                Toggle("Loudness Compensation", isOn: $settings.appSettings.loudnessCompensationEnabled)
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .labelsHidden()

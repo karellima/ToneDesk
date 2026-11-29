@@ -33,11 +33,15 @@ struct AppRowWithLevelPolling: View {
     let onRenameUserPreset: (UUID, String) -> Void
     let appBalance: Float
     let onBalanceChange: ((Float) -> Void)?
+    let trackLevelerSettings: TrackLevelerSettings
+    let getTrackLevelerStatus: () -> TrackLevelerStatus
+    let onTrackLevelerChange: ((TrackLevelerSettings) -> Void)?
     let isEQExpanded: Bool
     let onEQToggle: () -> Void
     let isFocused: Bool
 
     @State private var displayLevel: Float = 0
+    @State private var trackLevelerStatus: TrackLevelerStatus = .disabled
     @State private var levelTimer: Timer?
 
     init(
@@ -71,6 +75,9 @@ struct AppRowWithLevelPolling: View {
         onRenameUserPreset: @escaping (UUID, String) -> Void = { _, _ in },
         appBalance: Float = 0.0,
         onBalanceChange: ((Float) -> Void)? = nil,
+        trackLevelerSettings: TrackLevelerSettings = .default,
+        getTrackLevelerStatus: @escaping () -> TrackLevelerStatus = { .disabled },
+        onTrackLevelerChange: ((TrackLevelerSettings) -> Void)? = nil,
         isEQExpanded: Bool = false,
         onEQToggle: @escaping () -> Void = {},
         isFocused: Bool = false
@@ -105,6 +112,9 @@ struct AppRowWithLevelPolling: View {
         self.onRenameUserPreset = onRenameUserPreset
         self.appBalance = appBalance
         self.onBalanceChange = onBalanceChange
+        self.trackLevelerSettings = trackLevelerSettings
+        self.getTrackLevelerStatus = getTrackLevelerStatus
+        self.onTrackLevelerChange = onTrackLevelerChange
         self.isEQExpanded = isEQExpanded
         self.onEQToggle = onEQToggle
         self.isFocused = isFocused
@@ -141,6 +151,9 @@ struct AppRowWithLevelPolling: View {
             onRenameUserPreset: onRenameUserPreset,
             appBalance: appBalance,
             onBalanceChange: onBalanceChange,
+            trackLevelerSettings: trackLevelerSettings,
+            trackLevelerStatus: trackLevelerStatus,
+            onTrackLevelerChange: onTrackLevelerChange,
             isEQExpanded: isEQExpanded,
             onEQToggle: onEQToggle,
             isFocused: isFocused
@@ -161,11 +174,23 @@ struct AppRowWithLevelPolling: View {
                 displayLevel = 0  // Reset meter when hidden
             }
         }
+        .onChange(of: isEQExpanded) { _, expanded in
+            if expanded && trackLevelerSettings.isEnabled {
+                trackLevelerStatus = getTrackLevelerStatus()
+            }
+        }
+        .onChange(of: trackLevelerSettings.isEnabled) { _, enabled in
+            trackLevelerStatus = enabled ? getTrackLevelerStatus() : .disabled
+        }
     }
 
     private func startLevelPolling() {
         // Guard against duplicate timers
         guard levelTimer == nil else { return }
+
+        if isEQExpanded && trackLevelerSettings.isEnabled {
+            trackLevelerStatus = getTrackLevelerStatus()
+        }
 
         levelTimer = Timer.scheduledTimer(
             withTimeInterval: DesignTokens.Timing.vuMeterUpdateInterval,
@@ -173,6 +198,9 @@ struct AppRowWithLevelPolling: View {
         ) { _ in
             MainActor.assumeIsolated {
                 displayLevel = getAudioLevel()
+                if isEQExpanded && trackLevelerSettings.isEnabled {
+                    trackLevelerStatus = getTrackLevelerStatus()
+                }
             }
         }
     }

@@ -23,6 +23,7 @@ struct AppRowControls: View {
     let onDeviceModeChange: (DeviceSelectionMode) -> Void
     let onSelectFollowDefault: () -> Void
     let onEQToggle: () -> Void
+    var hasActiveProcessing: Bool = false
     var isRowFocused: Bool = false
 
     @State private var dragOverrideValue: Double?
@@ -60,6 +61,8 @@ struct AppRowControls: View {
             return DesignTokens.Colors.interactiveActive
         } else if isEQButtonHovered {
             return DesignTokens.Colors.interactiveHover
+        } else if hasActiveProcessing {
+            return DesignTokens.Colors.accentPrimary
         } else {
             return DesignTokens.Colors.interactiveDefault
         }

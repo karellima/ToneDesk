@@ -12,6 +12,9 @@ struct EQPanelView: View {
     let onRenameUserPreset: (UUID, String) -> Void
     var appBalance: Float = 0.0
     var onBalanceChange: ((Float) -> Void)? = nil
+    var trackLevelerSettings: TrackLevelerSettings = .default
+    var trackLevelerStatus: TrackLevelerStatus = .disabled
+    var onTrackLevelerChange: ((TrackLevelerSettings) -> Void)? = nil
 
     @State private var isSaving = false
     @State private var savePresetName = ""
@@ -136,6 +139,14 @@ struct EQPanelView: View {
                     labelWidth: 50,
                     accessibilitySubject: "App stereo balance"
                 )
+            }
+
+            if let onTrackLevelerChange {
+                Rectangle()
+                    .fill(DesignTokens.Colors.separator)
+                    .frame(height: 0.5)
+
+                trackLevelerRow(onChange: onTrackLevelerChange)
             }
         }
         .padding(DesignTokens.Spacing.md)
@@ -343,6 +354,102 @@ struct EQPanelView: View {
         isRenaming = false
         renamePresetName = ""
         renamingPresetID = nil
+    }
+
+    // MARK: - Track Leveler Row
+
+    @ViewBuilder
+    private func trackLevelerRow(onChange: @escaping (TrackLevelerSettings) -> Void) -> some View {
+        HStack(spacing: DesignTokens.Spacing.xs) {
+            HStack(spacing: 6) {
+                Toggle(
+                    "Enable Track Leveler",
+                    isOn: Binding(
+                        get: { trackLevelerSettings.isEnabled },
+                        set: { enabled in
+                            var updated = trackLevelerSettings
+                            updated.isEnabled = enabled
+                            onChange(updated)
+                        }
+                    )
+                )
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .labelsHidden()
+
+                Text("Track Leveler")
+                    .font(DesignTokens.Typography.pickerText)
+                    .foregroundStyle(.primary)
+                    .help("BS.1770-4 gated track leveler with 5 ms True-Peak lookahead limiter")
+            }
+
+            if trackLevelerSettings.isEnabled {
+                trackLevelerStatusBadge
+            }
+
+            Spacer()
+
+            HStack(spacing: 4) {
+                ForEach(TrackLevelerSettings.targetPresetsLUFS, id: \.self) { target in
+                    let isSelected = abs(trackLevelerSettings.targetLUFS - target) < 0.5
+                    Button {
+                        var updated = trackLevelerSettings
+                        updated.targetLUFS = target
+                        onChange(updated)
+                    } label: {
+                        Text("\(Int(target))")
+                            .font(DesignTokens.Typography.eqLabel)
+                            .foregroundStyle(isSelected ? DesignTokens.Colors.accentPrimary : DesignTokens.Colors.textSecondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background {
+                                RoundedRectangle(cornerRadius: DesignTokens.Dimensions.buttonRadius)
+                                    .fill(isSelected ? DesignTokens.Colors.accentPrimary.opacity(0.18) : DesignTokens.Colors.pickerBackground)
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .help("Target \(Int(target)) LUFS")
+                    .accessibilityLabel("Target loudness \(Int(target)) LUFS")
+                }
+                Text("LUFS")
+                    .font(DesignTokens.Typography.eqLabel)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+            }
+            .opacity(trackLevelerSettings.isEnabled ? 1.0 : 0.5)
+        }
+    }
+
+    @ViewBuilder
+    private var trackLevelerStatusBadge: some View {
+        switch trackLevelerStatus.phase {
+        case .disabled, .standby:
+            Text("Waiting…")
+                .font(DesignTokens.Typography.eqLabel)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+        case .acquiring:
+            Text("Adapting \(Self.formattedGainDB(trackLevelerStatus.gainDB))")
+                .font(DesignTokens.Typography.eqLabel)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+        case .locked, .microGapVerify:
+            HStack(spacing: 3) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 8, weight: .semibold))
+                Text(Self.formattedGainDB(trackLevelerStatus.gainDB))
+                    .font(DesignTokens.Typography.eqLabel)
+            }
+            .foregroundStyle(DesignTokens.Colors.accentPrimary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(DesignTokens.Colors.accentPrimary.opacity(0.16)))
+            .help("Gain locked at \(Self.formattedGainDB(trackLevelerStatus.gainDB)) (\(Int(round(trackLevelerStatus.integratedLUFS))) LUFS)")
+        }
+    }
+
+    private static func formattedGainDB(_ db: Float) -> String {
+        guard db.isFinite else { return "0.0 dB" }
+        let rounded = (db * 10).rounded() / 10
+        if abs(rounded) < 0.05 { return "0.0 dB" }
+        return rounded > 0 ? String(format: "+%.1f dB", rounded) : String(format: "%.1f dB", rounded)
     }
 }
 

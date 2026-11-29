@@ -33,6 +33,9 @@ struct AppRow: View {
     let onRenameUserPreset: (UUID, String) -> Void
     let appBalance: Float
     let onBalanceChange: ((Float) -> Void)?
+    let trackLevelerSettings: TrackLevelerSettings
+    let trackLevelerStatus: TrackLevelerStatus
+    let onTrackLevelerChange: ((TrackLevelerSettings) -> Void)?
     let isEQExpanded: Bool
     let onEQToggle: () -> Void
     let isFocused: Bool
@@ -70,6 +73,9 @@ struct AppRow: View {
         onRenameUserPreset: @escaping (UUID, String) -> Void = { _, _ in },
         appBalance: Float = 0.0,
         onBalanceChange: ((Float) -> Void)? = nil,
+        trackLevelerSettings: TrackLevelerSettings = .default,
+        trackLevelerStatus: TrackLevelerStatus = .disabled,
+        onTrackLevelerChange: ((TrackLevelerSettings) -> Void)? = nil,
         isEQExpanded: Bool = false,
         onEQToggle: @escaping () -> Void = {},
         isFocused: Bool = false
@@ -103,6 +109,9 @@ struct AppRow: View {
         self.onRenameUserPreset = onRenameUserPreset
         self.appBalance = appBalance
         self.onBalanceChange = onBalanceChange
+        self.trackLevelerSettings = trackLevelerSettings
+        self.trackLevelerStatus = trackLevelerStatus
+        self.onTrackLevelerChange = onTrackLevelerChange
         self.isEQExpanded = isEQExpanded
         self.onEQToggle = onEQToggle
         self.isFocused = isFocused
@@ -153,7 +162,8 @@ struct AppRow: View {
                         mode: deviceSelectionMode
                     )
                     let balanceBadge = BalanceSliderRow.compactBadge(for: appBalance)
-                    if routingSubtitle != nil || balanceBadge != nil {
+                    let showLevelerBadge = trackLevelerSettings.isEnabled
+                    if routingSubtitle != nil || balanceBadge != nil || showLevelerBadge {
                         HStack(spacing: 4) {
                             if let routingSubtitle {
                                 Text(routingSubtitle)
@@ -172,6 +182,17 @@ struct AppRow: View {
                                         Capsule().fill(DesignTokens.Colors.accentPrimary.opacity(0.16))
                                     )
                                     .accessibilityLabel("Balance \(BalanceSliderRow.label(for: appBalance))")
+                            }
+                            if showLevelerBadge {
+                                Text("LVL")
+                                    .font(DesignTokens.Typography.eqLabel)
+                                    .foregroundStyle(DesignTokens.Colors.accentPrimary)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 0.5)
+                                    .background(
+                                        Capsule().fill(DesignTokens.Colors.accentPrimary.opacity(0.16))
+                                    )
+                                    .accessibilityLabel("Track Leveler enabled")
                             }
                         }
                     }
@@ -199,6 +220,7 @@ struct AppRow: View {
                     onDeviceModeChange: onDeviceModeChange,
                     onSelectFollowDefault: onSelectFollowDefault,
                     onEQToggle: onEQToggle,
+                    hasActiveProcessing: eqSettings.isEnabled || abs(appBalance) >= 0.01 || trackLevelerSettings.isEnabled,
                     isRowFocused: isFocused
                 )
             }
@@ -224,7 +246,10 @@ struct AppRow: View {
                 onDeleteUserPreset: onDeleteUserPreset,
                 onRenameUserPreset: onRenameUserPreset,
                 appBalance: appBalance,
-                onBalanceChange: onBalanceChange
+                onBalanceChange: onBalanceChange,
+                trackLevelerSettings: trackLevelerSettings,
+                trackLevelerStatus: trackLevelerStatus,
+                onTrackLevelerChange: onTrackLevelerChange
             )
             .padding(.top, DesignTokens.Spacing.sm)
         }
