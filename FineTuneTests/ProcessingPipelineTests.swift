@@ -105,7 +105,8 @@ private func processWithDefaults(
     currentVol: inout Float,
     eqProc: EQProcessor? = nil,
     autoEQProc: AutoEQProcessor? = nil,
-    loudnessEqualizerProc: LoudnessEqualizer? = nil,
+    trackLevelerProc: TrackLeveler? = nil,
+    lookaheadLimiterProc: LookaheadLimiter? = nil,
     loudnessCompensatorProc: LoudnessCompensator? = nil
 ) {
     ProcessTapController.processMappedBuffers(
@@ -120,7 +121,8 @@ private func processWithDefaults(
         currentVol: &currentVol,
         eqProc: eqProc,
         autoEQProc: autoEQProc,
-        loudnessEqualizerProc: loudnessEqualizerProc,
+        trackLevelerProc: trackLevelerProc,
+        lookaheadLimiterProc: lookaheadLimiterProc,
         loudnessCompensatorProc: loudnessCompensatorProc
     )
 }
@@ -1082,108 +1084,86 @@ struct LoudnessIntegrationTests {
                 "60 Hz bass should be boosted at low volume: compensated RMS=\\(compRMS) vs baseline=\\(baselineRMS)")
     }
 
-    @Test("Loudness equalizer modifies output vs nil-processor baseline when enabled")
-    func loudnessEqualizerModifiesOutput() {
-        let frames = 48000  // 1 s: the momentary leveler (400 ms window, 100 ms hop) needs > one hop to produce a gain change
-        let sampleRate: Float = 48000
-
-        // Create stereo input with moderate amplitude
-        let inputABL = TestABL(buffers: [(channels: 2, frames: frames)])
-        let inData = inputABL.data(at: 0)
-        for f in 0..<frames {
-            let phase = Float(2.0 * Double.pi * 440.0 * Double(f) / Double(sampleRate))
-            let sample: Float = 0.5 * sin(phase)
-            inData[f * 2] = sample
-            inData[f * 2 + 1] = sample
-        }
-
-        // Baseline: no loudness equalizer
-        let baselineOutput = TestABL(buffers: [(channels: 2, frames: frames)])
-        var baseVol: Float = 1.0
-        processWithDefaults(
-            input: inputABL,
-            output: baselineOutput,
-            currentVol: &baseVol
-        )
-
-        // With enabled loudness equalizer
-        var settings = LoudnessEqualizerSettings()
-        settings.enabled = true
-        let equalizer = LoudnessEqualizer(settings: settings, sampleRate: sampleRate)
-
-        let eqOutput = TestABL(buffers: [(channels: 2, frames: frames)])
-        var eqVol: Float = 1.0
-        processWithDefaults(
-            input: inputABL,
-            output: eqOutput,
-            currentVol: &eqVol,
-            loudnessEqualizerProc: equalizer
-        )
-
-        // Equalizer actively adjusts gain — output should differ from passthrough
-        var diffCount = 0
-        for i in 0..<(frames * 2) {
-            if abs(eqOutput.data(at: 0)[i] - baselineOutput.data(at: 0)[i]) > 1e-6 {
-                diffCount += 1
-            }
-        }
-
-        #expect(diffCount > 0,
-                "Enabled loudness equalizer should modify at least some samples vs baseline")
-    }
-
-    @Test("Loudness chain ordering: compensator shapes frequency, equalizer adjusts level")
-    func loudnessChainOrdering() {
-        let frames = 48000  // 1 s: the momentary leveler (400 ms window, 100 ms hop) needs > one hop to produce a gain change
+    @Test("TrackLeveler normalizes output and is invariant to user app volume fader")
+    func trackLevelerPreFaderInvariance() {
+        let frames = 48000  // 1 s @ 48 kHz
         let sampleRate = 48000.0
 
-        // Create a low-frequency stereo signal that compensator will boost
         let inputABL = TestABL(buffers: [(channels: 2, frames: frames)])
         let inData = inputABL.data(at: 0)
         for f in 0..<frames {
-            let phase = Float(2.0 * Double.pi * 60.0 * Double(f) / sampleRate)
-            let sample: Float = 0.3 * sin(phase)
+            let phase = 2.0 * Double.pi * 440.0 * Double(f) / sampleRate
+            let sample = Float(0.5 * sin(phase))
             inData[f * 2] = sample
             inData[f * 2 + 1] = sample
         }
 
-        // Compensator only
-        let compensator = LoudnessCompensator(sampleRate: sampleRate)
-        compensator.updateForVolume(0.25)
-        let compOnlyOutput = TestABL(buffers: [(channels: 2, frames: frames)])
-        var compVol: Float = 1.0
+        let settings = TrackLevelerSettings(isEnabled: true, targetLUFS: -16.0)
+        let levelerFull = TrackLeveler(settings: settings, sampleRate: sampleRate)
+        let outFull = TestABL(buffers: [(channels: 2, frames: frames)])
+        var volFull: Float = 1.0
         processWithDefaults(
             input: inputABL,
-            output: compOnlyOutput,
-            currentVol: &compVol,
-            loudnessCompensatorProc: compensator
+            output: outFull,
+            targetVol: 1.0,
+            currentVol: &volFull,
+            trackLevelerProc: levelerFull
         )
 
-        // Both: equalizer + compensator
-        var eqSettings = LoudnessEqualizerSettings()
-        eqSettings.enabled = true
-        let equalizer = LoudnessEqualizer(settings: eqSettings, sampleRate: Float(sampleRate))
-        let compensator2 = LoudnessCompensator(sampleRate: sampleRate)
-        compensator2.updateForVolume(0.25)
-        let bothOutput = TestABL(buffers: [(channels: 2, frames: frames)])
-        var bothVol: Float = 1.0
+        let levelerQuarter = TrackLeveler(settings: settings, sampleRate: sampleRate)
+        let outQuarter = TestABL(buffers: [(channels: 2, frames: frames)])
+        var volQuarter: Float = 0.25
         processWithDefaults(
             input: inputABL,
-            output: bothOutput,
-            currentVol: &bothVol,
-            loudnessEqualizerProc: equalizer,
-            loudnessCompensatorProc: compensator2
+            output: outQuarter,
+            targetVol: 0.25,
+            currentVol: &volQuarter,
+            trackLevelerProc: levelerQuarter
         )
 
-        // When both are active, output should differ from compensator-only
-        // (equalizer adjusts the level after compensator shapes frequency)
-        var diffCount = 0
-        for i in 0..<(frames * 2) {
-            if abs(bothOutput.data(at: 0)[i] - compOnlyOutput.data(at: 0)[i]) > 1e-6 {
-                diffCount += 1
-            }
+        // Pre-fader measurement means both levelers settle to the exact same gain dB
+        #expect(abs(levelerFull.currentStatus.gainDB - levelerQuarter.currentStatus.gainDB) < 0.01)
+        // Output with targetVol=0.25 must be strictly 0.25x of targetVol=1.0 output
+        let lastFrameIdx = (frames - 1) * 2
+        #expect(abs(outQuarter.data(at: 0)[lastFrameIdx] - 0.25 * outFull.data(at: 0)[lastFrameIdx]) < 1e-5)
+    }
+
+    @Test("LookaheadLimiter replaces SoftLimiter and enforces -0.3 dBTP ceiling in pipeline")
+    func lookaheadLimiterInPipeline() {
+        let frames = 4096
+        let sampleRate = 48000.0
+        let inputABL = TestABL(buffers: [(channels: 2, frames: frames)])
+        let inData = inputABL.data(at: 0)
+        for f in 0..<frames {
+            let phase = 2.0 * Double.pi * 1000.0 * Double(f) / sampleRate
+            let sample = Float(0.8 * sin(phase))
+            inData[f * 2] = sample
+            inData[f * 2 + 1] = sample
         }
-        #expect(diffCount > 0,
-                "Adding loudness equalizer should change output beyond compensator alone")
+
+        let leveler = TrackLeveler(
+            settings: TrackLevelerSettings(isEnabled: true, targetLUFS: -9.0),
+            sampleRate: sampleRate
+        )
+        let limiter = LookaheadLimiter(sampleRate: Float(sampleRate))
+        let outABL = TestABL(buffers: [(channels: 2, frames: frames)])
+        var vol: Float = 2.0  // +6 dB boost drives peaks over 1.0 before limiter
+
+        processWithDefaults(
+            input: inputABL,
+            output: outABL,
+            targetVol: 2.0,
+            currentVol: &vol,
+            trackLevelerProc: leveler,
+            lookaheadLimiterProc: limiter
+        )
+
+        let outData = outABL.data(at: 0)
+        var maxAbs: Float = 0
+        for i in 0..<(frames * 2) {
+            maxAbs = max(maxAbs, abs(outData[i]))
+        }
+        #expect(maxAbs <= limiter.ceiling)
+        #expect(maxAbs > 0.5)
     }
 }

@@ -228,44 +228,49 @@ struct AppSettingsDefaultTests {
         #expect(settings.showDeviceDisconnectAlerts == true)
     }
 
-    @Test("loudnessEqualizationEnabled defaults to false")
-    func loudnessEqualizationEnabledDefault() {
-        let settings = AppSettings()
-        #expect(settings.loudnessEqualizationEnabled == false)
+    @Test("TrackLevelerSettings defaults to disabled at -16 LUFS")
+    func trackLevelerSettingsDefaults() {
+        let settings = TrackLevelerSettings()
+        #expect(settings.isEnabled == false)
+        #expect(settings.targetLUFS == -16.0)
+        #expect(settings.maxBoostDB == 9.0)
+        #expect(settings.maxCutDB == 14.0)
+        #expect(settings.isDefault)
     }
 
-    @Test("loudnessEqualizationEnabled round-trips through JSON as true")
-    func loudnessEqualizationEnabledRoundTrip() throws {
-        var settings = AppSettings()
-        settings.loudnessEqualizationEnabled = true
-        let data = try JSONEncoder().encode(settings)
-        let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
-        #expect(decoded.loudnessEqualizationEnabled == true)
-    }
-
-    @Test("Unified loudness toggle updates compensation and equalization together")
-    func unifiedLoudnessToggleSetsBothFlags() {
-        var settings = AppSettings()
-
-        settings.setUnifiedLoudnessEnabled(true)
-        #expect(settings.loudnessCompensationEnabled == true)
-        #expect(settings.loudnessEqualizationEnabled == true)
-
-        settings.setUnifiedLoudnessEnabled(false)
-        #expect(settings.loudnessCompensationEnabled == false)
-        #expect(settings.loudnessEqualizationEnabled == false)
-    }
-
-    @Test("loudnessEqualizationEnabled persists via SettingsManager")
+    @Test("Per-app TrackLevelerSettings persists sparsely and survives pruneStaleSettings")
     @MainActor
-    func loudnessEqualizationEnabledPersistence() throws {
+    func trackLevelerPerAppPersistenceAndPrune() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        let manager = SettingsManager(directory: tempDir)
+
+        let qobuz = TrackLevelerSettings(isEnabled: true, targetLUFS: -18.0)
+        manager.setTrackLevelerSettings(qobuz, for: "com.qobuz.desktop")
+        manager.setTrackLevelerSettings(.default, for: "com.spotify.client")
+
+        #expect(manager.getTrackLevelerSettings(for: "com.qobuz.desktop") == qobuz)
+        #expect(manager.allAppTrackLeveler["com.spotify.client"] == nil)
+
+        // Pruning inactive apps must keep unpinned Qobuz when TrackLeveler is non-default
+        manager.pruneStaleSettings(keeping: [])
+        #expect(manager.getTrackLevelerSettings(for: "com.qobuz.desktop") == qobuz)
+
+        // Ignoring an app clears its TrackLeveler entry
+        manager.ignoreApp("com.qobuz.desktop", info: IgnoredAppInfo(persistenceIdentifier: "com.qobuz.desktop", displayName: "Qobuz", bundleID: "com.qobuz.desktop"))
+        #expect(manager.getTrackLevelerSettings(for: "com.qobuz.desktop") == .default)
+    }
+
+    @Test("AudioTab loudnessCompensationEnabled persists independently without coupling")
+    @MainActor
+    func loudnessCompensationPersistence() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
         let manager = SettingsManager(directory: tempDir)
         var newSettings = manager.appSettings
-        newSettings.loudnessEqualizationEnabled = true
+        newSettings.loudnessCompensationEnabled = true
         manager.updateAppSettings(newSettings)
-        #expect(manager.appSettings.loudnessEqualizationEnabled == true)
+        #expect(manager.appSettings.loudnessCompensationEnabled == true)
     }
 
     @Test("volumeHotkeyStep defaults to .normal")

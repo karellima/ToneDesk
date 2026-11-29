@@ -24,6 +24,7 @@
 - Mande cada app para uma saída diferente (ex.: música no DAC, chamadas no fone Bluetooth).
 - Limite de volume máximo por dispositivo, para proteger a audição.
 - Mono e inversão L⇄R por dispositivo.
+- Nivelador de faixa por app (BS.1770-4 / LUFS): ajusta o ganho nos primeiros segundos e trava para preservar a dinâmica da música (mantendo o ganho do disco inteiro em álbuns *gapless*), com *limiter* True-Peak de *lookahead* — ideal para ligar só no player de música (ex.: Qobuz).
 
 **Equalização**
 - EQ paramétrico por dispositivo, editado direto no gráfico de resposta de frequência.
@@ -68,8 +69,9 @@ Na primeira vez, o macOS pede:
 
 1. Clique no ícone da barra de menus e ajuste o volume de cada app.
 2. Para corrigir um fone: **Settings › Profiles › Import…** e escolha o `.txt` do [AutoEQ](https://autoeq.app) ou do REW. Veja o [guia de AutoEQ](guide/autoeq.md).
-3. Para comparar dois perfis: escolha A e B em **Settings › Profiles** e clique no lado que quer ouvir.
-4. Para salvar uma cena: no popup, crie uma Quick Config pelo cabeçalho.
+3. Para nivelar faixas num app específico (ex.: Qobuz): clique no botão de sliders na linha do app, ative **Track Leveler** e escolha o alvo (`-18`, `-16` ou `-14 LUFS`).
+4. Para comparar dois perfis: escolha A e B em **Settings › Profiles** e clique no lado que quer ouvir.
+5. Para salvar uma cena: no popup, crie uma Quick Config pelo cabeçalho.
 
 ## Automação
 
@@ -78,6 +80,7 @@ Controle o ToneDesk por URL, em scripts ou atalhos:
 ```bash
 open "tonedesk://set-volumes?app=com.spotify.client&volume=50"
 open "tonedesk://toggle-mute?app=com.hnc.Discord"
+open "tonedesk://set-leveler?app=com.qobuz.desktop&enabled=true&target=-16"
 ```
 
 Todos os comandos estão em [guide/url-schemes.md](guide/url-schemes.md). Problemas comuns: [guide/troubleshooting.md](guide/troubleshooting.md).
@@ -107,6 +110,7 @@ O projeto e o scheme mantêm o nome `FineTune` para facilitar a sincronização 
 - Perfis com até 64 filtros, biblioteca, backup e comparação A/B com nivelamento.
 - Quick Configs.
 - Balanço, mono, inversão L⇄R e limite de volume.
+- Nivelador por faixa e por app (ITU-R BS.1770-4 com gating, travamento de ganho, modo álbum natural em *gapless* e *limiter* True-Peak com *lookahead*).
 - Medidor de nível, rolagem e menu de clique direito na barra de menus; popup fixável.
 - Modo "Bluetooth Output Only", que evita o perfil de chamada de baixa qualidade.
 - Sem atualização automática (Sparkle) nem links de doação.

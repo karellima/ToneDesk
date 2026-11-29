@@ -21,7 +21,7 @@ final class RecordingProcessTapController: ProcessTapControlling {
         case updateAutoEQProfile(profileID: String?)
         case setAutoEQPreampEnabled(Bool)
         case updateLoudnessCompensation(volume: Float, enabled: Bool)
-        case updateLoudnessEqualization(LoudnessEqualizerSettings)
+        case updateTrackLeveler(TrackLevelerSettings)
         case invalidate
     }
 
@@ -33,7 +33,7 @@ final class RecordingProcessTapController: ProcessTapControlling {
         var autoEQPreampEnabled: Bool
         var loudnessVolume: Float
         var loudnessCompensationEnabled: Bool
-        var loudnessEqualizerSettings: LoudnessEqualizerSettings
+        var trackLevelerSettings: TrackLevelerSettings
 
         @MainActor
         init(_ s: TapInitialState) {
@@ -42,7 +42,7 @@ final class RecordingProcessTapController: ProcessTapControlling {
             self.autoEQPreampEnabled = s.autoEQPreampEnabled
             self.loudnessVolume = s.loudnessVolume
             self.loudnessCompensationEnabled = s.loudnessCompensationEnabled
-            self.loudnessEqualizerSettings = s.loudnessEqualizerSettings
+            self.trackLevelerSettings = s.trackLevelerSettings
         }
     }
 
@@ -88,8 +88,8 @@ final class RecordingProcessTapController: ProcessTapControlling {
         events.append(.updateLoudnessCompensation(volume: volume, enabled: enabled))
     }
 
-    func updateLoudnessEqualization(_ settings: LoudnessEqualizerSettings) {
-        events.append(.updateLoudnessEqualization(settings))
+    func updateTrackLeveler(_ settings: TrackLevelerSettings) {
+        events.append(.updateTrackLeveler(settings))
     }
 
     func switchDevice(to newDeviceUID: String, preferredTapSourceDeviceUID: String?, sourceDeviceDead: Bool) async throws {
@@ -249,18 +249,17 @@ struct AudioEngineTapInitialStateTests {
         #expect(snap.loudnessCompensationEnabled == value)
     }
 
-    @Test("loudnessEqualizerSettings.enabled mirrors appSettings.loudnessEqualizationEnabled",
+    @Test("trackLevelerSettings mirrors per-app persisted settings",
           arguments: [true, false])
-    func loudnessEqualizerFlagMirrored(value: Bool) throws {
+    func trackLevelerSettingsMirrored(value: Bool) throws {
         let fix = makeFixture()
-        var s = fix.settings.appSettings
-        s.loudnessEqualizationEnabled = value
-        fix.settings.updateAppSettings(s)
+        let leveler = TrackLevelerSettings(isEnabled: value, targetLUFS: -18.0)
+        fix.settings.setTrackLevelerSettings(leveler, for: fix.app.persistenceIdentifier)
 
         fix.engine.setDevice(for: fix.app, deviceUID: fix.device.uid)
 
         let snap = try #require(capturedInitial(fix))
-        #expect(snap.loudnessEqualizerSettings.enabled == value)
+        #expect(snap.trackLevelerSettings == leveler)
     }
 
     @Test("loudnessVolume = currentDeviceVolume × per-app volume")
@@ -374,8 +373,11 @@ struct AudioEngineTapInitialStateTests {
         fix.settings.setEQSettings(custom, for: fix.app.persistenceIdentifier)
         var s = fix.settings.appSettings
         s.loudnessCompensationEnabled = true
-        s.loudnessEqualizationEnabled = true
         fix.settings.updateAppSettings(s)
+        fix.settings.setTrackLevelerSettings(
+            TrackLevelerSettings(isEnabled: true, targetLUFS: -16.0),
+            for: fix.app.persistenceIdentifier
+        )
 
         fix.engine.setDevice(for: fix.app, deviceUID: fix.device.uid)
 
@@ -388,7 +390,7 @@ struct AudioEngineTapInitialStateTests {
         for event in tap.events.prefix(activateIndex) {
             switch event {
             case .updateEQSettings, .updateAutoEQProfile, .setAutoEQPreampEnabled,
-                 .updateLoudnessCompensation, .updateLoudnessEqualization:
+                 .updateLoudnessCompensation, .updateTrackLeveler:
                 Issue.record("Pre-activate mutation breaks the apply-initial-state contract: \(event)")
             case .activate, .invalidate:
                 break
@@ -504,7 +506,7 @@ struct RecordingProcessTapControllerContractTests {
         if case let .activate(snap) = tap.events.first {
             #expect(snap.autoEQProfileID == nil)
             #expect(snap.loudnessCompensationEnabled == false)
-            #expect(snap.loudnessEqualizerSettings.enabled == false)
+            #expect(snap.trackLevelerSettings == .default)
             #expect(snap.autoEQPreampEnabled == false)
             #expect(snap.eqSettings == EQSettings.flat)
             #expect(snap.loudnessVolume == 1.0)

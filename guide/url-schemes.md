@@ -11,6 +11,8 @@ Control ToneDesk from Terminal, shell scripts, [Shortcuts](https://support.apple
 | Set mute | `tonedesk://set-mute?app=BUNDLE_ID&muted=true` | Mute or unmute one or more apps (`true`/`false`, `1`/`0`, `yes`/`no`) |
 | Toggle mute | `tonedesk://toggle-mute?app=BUNDLE_ID` | Toggle mute state for one or more apps |
 | Set device | `tonedesk://set-device?app=BUNDLE_ID&device=DEVICE_UID` | Route an active app to a specific output |
+| Set track leveler | `tonedesk://set-leveler?app=BUNDLE_ID&enabled=true&target=-16` | Enable/disable per-app BS.1770-4 Track Leveler (`target` optional: `-24` to `-9` LUFS) |
+| Toggle track leveler | `tonedesk://toggle-leveler?app=BUNDLE_ID` | Toggle per-app Track Leveler for one or more apps |
 | Reset | `tonedesk://reset` | Reset all apps (or specific `?app=…` entries) to 100% and unmuted |
 
 ## Examples
@@ -33,6 +35,12 @@ open "tonedesk://step-volume?app=com.hnc.Discord&direction=down"
 
 # Route an app to a specific device
 open "tonedesk://set-device?app=com.spotify.client&device=YOUR_DEVICE_UID"
+
+# Enable Track Leveler (BS.1770-4) only for Qobuz at -16 LUFS
+open "tonedesk://set-leveler?app=com.qobuz.desktop&enabled=true&target=-16"
+
+# Toggle Track Leveler for Qobuz
+open "tonedesk://toggle-leveler?app=com.qobuz.desktop"
 
 # Reset a single app or everything
 open "tonedesk://reset?app=com.spotify.client"
@@ -68,6 +76,7 @@ App names shown in ToneDesk map to bundle IDs. Common ones:
 | App | Bundle ID |
 |-----|-----------|
 | Spotify | `com.spotify.client` |
+| Qobuz | `com.qobuz.desktop` |
 | Apple Music | `com.apple.Music` |
 | Chrome | `com.google.Chrome` |
 | Safari | `com.apple.Safari` |
