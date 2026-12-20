@@ -26,6 +26,7 @@ nonisolated struct AudioScene: Codable, Equatable, Identifiable, Sendable {
     var appMutes: [String: Bool] = [:]
     var appBalances: [String: Float] = [:]
     var appDeviceRouting: [String: String] = [:]
+    var appEQ: [String: EQSettings] = [:]
     var appTrackLeveler: [String: TrackLevelerSettings] = [:]
 
     /// Global loudness settings.
@@ -46,6 +47,7 @@ nonisolated struct AudioScene: Codable, Equatable, Identifiable, Sendable {
         appMutes: [String: Bool] = [:],
         appBalances: [String: Float] = [:],
         appDeviceRouting: [String: String] = [:],
+        appEQ: [String: EQSettings] = [:],
         appTrackLeveler: [String: TrackLevelerSettings] = [:],
         loudnessCompensationEnabled: Bool = false
     ) {
@@ -63,6 +65,7 @@ nonisolated struct AudioScene: Codable, Equatable, Identifiable, Sendable {
         self.appMutes = appMutes
         self.appBalances = appBalances
         self.appDeviceRouting = appDeviceRouting
+        self.appEQ = appEQ
         self.appTrackLeveler = appTrackLeveler
         self.loudnessCompensationEnabled = loudnessCompensationEnabled
     }
@@ -83,6 +86,7 @@ nonisolated struct AudioScene: Codable, Equatable, Identifiable, Sendable {
         appMutes = try c.decodeIfPresent([String: Bool].self, forKey: .appMutes) ?? [:]
         appBalances = try c.decodeIfPresent([String: Float].self, forKey: .appBalances) ?? [:]
         appDeviceRouting = try c.decodeIfPresent([String: String].self, forKey: .appDeviceRouting) ?? [:]
+        appEQ = try c.decodeIfPresent([String: EQSettings].self, forKey: .appEQ) ?? [:]
         appTrackLeveler = try c.decodeIfPresent([String: TrackLevelerSettings].self, forKey: .appTrackLeveler) ?? [:]
         loudnessCompensationEnabled = try c.decodeIfPresent(Bool.self, forKey: .loudnessCompensationEnabled) ?? false
     }

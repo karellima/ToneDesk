@@ -23,6 +23,15 @@ final class AudioEngine {
     let ddcController: DDCController
     #endif
 
+    var measuringAB = false
+    var measurementMessage: String?
+    var measuredAB: (key: ABMeasurementKey, a: Float, b: Float, app: String)?
+
+    func measurementTap(uid: String) -> ProcessTapController? {
+        taps.values.filter { $0.currentDeviceUID == uid && !$0.isMuted && $0.audioLevel > 0 }
+            .max { $0.audioLevel < $1.audioLevel } as? ProcessTapController
+    }
+
     private var taps: [pid_t: any ProcessTapControlling] = [:]
 
     /// Factory for creating tap controllers. Overridable for testing.
@@ -878,7 +887,7 @@ final class AudioEngine {
         if device.supportsAutoEQ,
            let selection = resolvedAutoEQSelection(for: deviceUID),
            selection.isEnabled {
-            baseAutoEQ = autoEQProfileManager.profile(for: selection.profileID).map(autoEQProfileForPlayback)
+            baseAutoEQ = autoEQProfileManager.profile(for: selection.profileID).map { autoEQProfileForPlayback($0, deviceUID: deviceUID) }
         } else {
             baseAutoEQ = nil
         }
@@ -925,7 +934,7 @@ final class AudioEngine {
         if let profile = autoEQProfileManager.profile(for: selection.profileID) {
             let combined = DeviceParametricEQ.combinedProfile(
                 deviceUID: deviceUID,
-                baseAutoEQ: autoEQProfileForPlayback(profile),
+                baseAutoEQ: autoEQProfileForPlayback(profile, deviceUID: deviceUID),
                 parametricEQ: peq
             )
             tap.updateAutoEQProfile(combined)
@@ -944,7 +953,7 @@ final class AudioEngine {
             let latestPEQ = settingsManager.getDeviceParametricEQ(for: deviceUID)
             let combined = DeviceParametricEQ.combinedProfile(
                 deviceUID: deviceUID,
-                baseAutoEQ: autoEQProfileForPlayback(profile),
+                baseAutoEQ: autoEQProfileForPlayback(profile, deviceUID: deviceUID),
                 parametricEQ: latestPEQ
             )
             tap.updateAutoEQProfile(combined)

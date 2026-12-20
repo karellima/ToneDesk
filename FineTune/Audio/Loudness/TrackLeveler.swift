@@ -11,7 +11,7 @@ import Synchronization
 /// - All mutable DSP state is owned exclusively by a single HAL I/O thread after `init`.
 /// - Main-thread UI status polling reads lock-free `Atomic<UInt32>` telemetry fields.
 /// - Settings changes, crossfade promotion, and rate changes instantiate a new
-///   `TrackLeveler` seeded via `SeedPolicy` and swap atomically with 0.5 s deferred cleanup.
+///   `TrackLeveler` seeded via `SeedPolicy` and publish both processors together.
 nonisolated final class TrackLeveler: @unchecked Sendable {
 
     // MARK: - Lifecycle Seed Types
@@ -422,6 +422,8 @@ nonisolated final class TrackLeveler: @unchecked Sendable {
     private func transitionToStandby() {
         phase = .standby
         standbyElapsedSec = 0.0
+        // Release a previous track’s positive gain during confirmed silence.
+        gainDB = min(0, gainDB)
         standbyUnlockGainDB = gainDB
         probeEnergySum = 0.0
         probeHopCount = 0
@@ -451,7 +453,10 @@ nonisolated final class TrackLeveler: @unchecked Sendable {
             lHat = hop.hopLUFS
         }
 
-        let desiredDB = Self.desiredGainDB(forLUFS: lHat, settings: settings)
+        // The prior may be much louder than the actual intro. Never let it
+        // authorize a boost that the measured signal would not allow.
+        let estimate = Self.desiredGainDB(forLUFS: lHat, settings: settings)
+        let desiredDB = measuredI <= Self.whisperFloorLUFS ? min(0, estimate) : estimate
 
         // Expanding horizon smoothing over activeTimeSec in [0, 8 s]
         let progress = Self.clamp(activeTimeSec / Self.minLockActiveSec, min: 0.0, max: 1.0)

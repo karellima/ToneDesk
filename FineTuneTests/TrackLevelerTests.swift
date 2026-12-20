@@ -184,3 +184,16 @@ struct TrackLevelerTests {
         #expect(abs(reRated.currentStatus.gainDB - snap.gainDB) < 0.01)
     }
 }
+
+extension TrackLevelerTests {
+    @Test("Quiet acquisition cannot boost a signal below the whisper floor")
+    func quietAcquisition() {
+        let leveler = TrackLeveler(settings: .init(isEnabled: true), sampleRate: 48000)
+        var peak: Float = 0
+        for i in 0..<240000 {
+            let x = 0.00794 * sin(Float(i % 48) * .pi / 24)
+            peak = max(peak, leveler.processFrameGain(left: x, right: x))
+        }
+        #expect(peak <= 1)
+    }
+}

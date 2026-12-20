@@ -80,6 +80,7 @@ nonisolated final class BS1770Meter: @unchecked Sendable {
 
     init(sampleRate: Double) {
         let safeRate = (sampleRate.isFinite && sampleRate >= 8000.0) ? sampleRate : 48000.0
+        _ = Self.binCenterEnergyLUT  // Build on the setup thread.
         self.sampleRate = safeRate
         self.invSampleRate = 1.0 / safeRate
         self.hopFrames = max(1, Int((0.100 * safeRate).rounded()))

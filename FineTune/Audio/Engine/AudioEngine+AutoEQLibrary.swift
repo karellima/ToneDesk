@@ -76,14 +76,14 @@ extension AudioEngine {
             if let profileID, ab.profileA == profileID { ab.profileA = nil }
         }
         settingsManager.autoEQAB = ab
-        applyAutoEQToAllTaps()
+        resetABMeasurement()
     }
 
     func setAutoEQABLevelMatch(_ enabled: Bool) {
         var ab = settingsManager.autoEQAB
         ab.levelMatch = enabled
         settingsManager.autoEQAB = ab
-        applyAutoEQToAllTaps()
+        resetABMeasurement()
     }
 
     /// Switches to the other A/B slot and applies it to the target device.
@@ -113,19 +113,26 @@ extension AudioEngine {
 
     /// Level-matching trims (dB, ≤ 0) for the configured A/B pair, or nil.
     var autoEQABTrims: (a: Float, b: Float)? {
+        trimsForDevice(autoEQTargetDeviceUID)
+    }
+
+    private func trimsForDevice(_ uid: String?) -> (a: Float, b: Float)? {
         let ab = settingsManager.autoEQAB
         guard ab.isConfigured, ab.levelMatch,
               let idA = ab.profileA, let idB = ab.profileB,
               let a = autoEQProfileManager.profile(for: idA),
               let b = autoEQProfileManager.profile(for: idB) else { return nil }
+        if let measuredAB, measuredAB.key.uid == uid, measuredAB.key == measurementKey {
+            return (measuredAB.a, measuredAB.b)
+        }
         let trims = AutoEQLoudness.levelMatchTrims(a: a, b: b, includePreamp: settingsManager.autoEQPreampEnabled)
         return (trims.0, trims.1)
     }
 
     /// Profile as it should play: adds the A/B level-match trim when applicable.
-    func autoEQProfileForPlayback(_ profile: AutoEQProfile) -> AutoEQProfile {
+    func autoEQProfileForPlayback(_ profile: AutoEQProfile, deviceUID: String? = nil) -> AutoEQProfile {
         let ab = settingsManager.autoEQAB
-        guard let trims = autoEQABTrims else { return profile }
+        guard let trims = trimsForDevice(deviceUID ?? autoEQTargetDeviceUID) else { return profile }
         var result = profile
         if profile.id == ab.profileA {
             result.levelTrimDB = trims.a

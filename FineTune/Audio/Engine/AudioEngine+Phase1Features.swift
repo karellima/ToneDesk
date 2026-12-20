@@ -143,8 +143,10 @@ extension AudioEngine {
         let defaultInputUID = deviceVolumeMonitor.defaultInputDeviceUID
 
         var deviceVolumes: [String: Float] = [:]
+        var deviceEQ = settingsManager.allDeviceParametricEQ
         var deviceAutoEQ: [String: AutoEQSelection] = [:]
         for device in deviceMonitor.outputDevices {
+            deviceEQ[device.uid] = deviceEQ[device.uid] ?? .default
             if let vol = deviceVolumeMonitor.volumes[device.id] {
                 deviceVolumes[device.uid] = vol
             }
@@ -153,12 +155,14 @@ extension AudioEngine {
             }
         }
 
+        var appEQ = settingsManager.allAppEQ
         var appVolumes: [String: Float] = [:]
         var appMutes: [String: Bool] = [:]
         var appBalances: [String: Float] = [:]
         var appDeviceRouting: [String: String] = [:]
         for app in apps {
             let key = app.persistenceIdentifier
+            appEQ[key] = getEQSettings(for: app)
             appVolumes[key] = volumeState.getVolume(for: app.id)
             appMutes[key] = volumeState.getMute(for: app.id)
             let bal = settingsManager.getAppBalance(for: key)
@@ -178,11 +182,12 @@ extension AudioEngine {
             deviceVolumes: deviceVolumes,
             deviceAutoEQ: deviceAutoEQ,
             deviceProcessing: settingsManager.allDeviceAudioProcessing,
-            deviceParametricEQ: settingsManager.allDeviceParametricEQ,
+            deviceParametricEQ: deviceEQ,
             appVolumes: appVolumes,
             appMutes: appMutes,
             appBalances: appBalances,
             appDeviceRouting: appDeviceRouting,
+            appEQ: appEQ,
             appTrackLeveler: settingsManager.allAppTrackLeveler,
             loudnessCompensationEnabled: settingsManager.appSettings.loudnessCompensationEnabled
         )
@@ -228,7 +233,7 @@ extension AudioEngine {
             settingsManager.setDeviceAudioProcessing(for: device.uid, to: processing)
             if let peq = scene.deviceParametricEQ[device.uid] {
                 settingsManager.setDeviceParametricEQ(for: device.uid, to: peq)
-            } else if !scene.deviceParametricEQ.isEmpty {
+            } else {
                 settingsManager.setDeviceParametricEQ(for: device.uid, to: .default)
             }
         }
@@ -275,7 +280,8 @@ extension AudioEngine {
                 || scene.appMutes[key] != nil
                 || scene.appBalances[key] != nil
                 || scene.appDeviceRouting[key] != nil
-            guard appCaptured else { continue }
+            if let eq = scene.appEQ[key] { setEQSettings(eq, for: app) }
+            guard appCaptured || scene.appTrackLeveler[key] != nil else { continue }
 
             if let vol = scene.appVolumes[key] {
                 setVolume(for: app, to: vol)
@@ -299,6 +305,10 @@ extension AudioEngine {
             } else if !scene.appTrackLeveler.isEmpty || scene.appVolumes[key] != nil {
                 setTrackLeveler(.default, for: app)
             }
+        }
+
+        for (key, eq) in scene.appEQ where !apps.contains(where: { $0.persistenceIdentifier == key }) {
+            setEQSettingsForInactive(eq, identifier: key)
         }
 
         // Restore inactive/pinned app Track Leveler entries from scene

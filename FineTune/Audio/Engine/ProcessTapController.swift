@@ -125,8 +125,19 @@ final class ProcessTapController: ProcessTapControlling {
     private nonisolated(unsafe) var eqProcessor: EQProcessor?
     private nonisolated(unsafe) var autoEQProcessor: AutoEQProcessor?
     private nonisolated(unsafe) var loudnessCompensator: LoudnessCompensator?
-    private nonisolated(unsafe) var trackLevelerProcessor: TrackLeveler?
-    private nonisolated(unsafe) var lookaheadLimiterProcessor: LookaheadLimiter?
+    private let abSample = AudioSnapshot<ABSample>()
+    var captureRate: Double? { try? primaryResources.aggregateDeviceID.readNominalSampleRate() }
+
+    func beginABSample() -> ABSample? {
+        guard let rate = captureRate, (8000...384000).contains(rate) else { return nil }
+        let sample = ABSample(rate: rate)
+        abSample.publish(sample)
+        return sample
+    }
+
+    func endABSample() { abSample.publish(nil) }
+
+    private let primaryChain = AudioSnapshot<LevelerChain>()
     /// Last effective loudness volume (device × app) passed to updateLoudnessCompensation.
     /// Used by createSecondaryTap to initialize secondary compensator with the correct volume.
     private var _lastLoudnessVolume: Float = 1.0
@@ -136,8 +147,7 @@ final class ProcessTapController: ProcessTapControlling {
     private nonisolated(unsafe) var secondaryEQProcessor: EQProcessor?
     private nonisolated(unsafe) var secondaryAutoEQProcessor: AutoEQProcessor?
     private nonisolated(unsafe) var secondaryLoudnessCompensator: LoudnessCompensator?
-    private nonisolated(unsafe) var secondaryTrackLevelerProcessor: TrackLeveler?
-    private nonisolated(unsafe) var secondaryLookaheadLimiterProcessor: LookaheadLimiter?
+    private let secondaryChain = AudioSnapshot<LevelerChain>()
 
     /// RT-safe stereo processing state (combined app + device balance, mono downmix, L/R swap).
     private let _stereoLeftGainBits = Atomic<UInt32>(Float(1.0).bitPattern)
@@ -277,73 +287,36 @@ final class ProcessTapController: ProcessTapControlling {
     }
 
     var trackLevelerStatus: TrackLevelerStatus {
-        trackLevelerProcessor?.currentStatus ?? .disabled
+        primaryChain.current?.leveler.currentStatus ?? .disabled
     }
 
     func updateTrackLeveler(_ settings: TrackLevelerSettings) {
         let validated = settings.validated()
 
-        // Atomic swap pattern: create new instance, swap pointer, defer-destroy old.
-        // TrackLeveler is immutable in configuration after init — no main-thread mutation.
-        if let sampleRate = try? primaryResources.aggregateDeviceID.readNominalSampleRate() {
-            let oldLeveler = trackLevelerProcessor
-            let oldLimiter = lookaheadLimiterProcessor
-
-            if validated.isEnabled {
-                let seed: TrackLeveler.SeedPolicy
-                if let oldLeveler, oldLeveler.isEnabled {
-                    seed = .retarget(oldLeveler.currentSnapshot)
-                } else {
-                    seed = .coldStart
-                }
-                trackLevelerProcessor = TrackLeveler(settings: validated, sampleRate: sampleRate, seed: seed)
-                if oldLimiter == nil {
-                    lookaheadLimiterProcessor = LookaheadLimiter(sampleRate: Float(sampleRate))
-                }
+        func update(_ slot: AudioSnapshot<LevelerChain>, rate: Double) {
+            let old = slot.current
+            let seed: TrackLeveler.SeedPolicy
+            if let old {
+                seed = .retarget(old.leveler.currentSnapshot)
+            } else if let primary = primaryChain.current {
+                seed = .preserveExact(primary.leveler.currentSnapshot)
             } else {
-                trackLevelerProcessor = nil
-                lookaheadLimiterProcessor = nil
+                seed = .coldStart
             }
-
-            let retainedLimiter = validated.isEnabled ? nil : oldLimiter
-            if oldLeveler != nil || retainedLimiter != nil {
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
-                    _ = oldLeveler
-                    _ = retainedLimiter
-                }
-            }
+            slot.publish(LevelerChain(settings: validated, rate: rate, seed: seed, reusing: old?.limiter))
         }
 
+        guard validated.isEnabled else {
+            primaryChain.publish(nil)
+            secondaryChain.publish(nil)
+            return
+        }
+        if let rate = try? primaryResources.aggregateDeviceID.readNominalSampleRate() {
+            update(primaryChain, rate: rate)
+        }
         if secondaryResources.isActive,
-           let sampleRate = try? secondaryResources.aggregateDeviceID.readNominalSampleRate() {
-            let oldSecondaryLeveler = secondaryTrackLevelerProcessor
-            let oldSecondaryLimiter = secondaryLookaheadLimiterProcessor
-
-            if validated.isEnabled {
-                let seed: TrackLeveler.SeedPolicy
-                if let oldSecondaryLeveler, oldSecondaryLeveler.isEnabled {
-                    seed = .retarget(oldSecondaryLeveler.currentSnapshot)
-                } else if let primary = trackLevelerProcessor, primary.isEnabled {
-                    seed = .preserveExact(primary.currentSnapshot)
-                } else {
-                    seed = .coldStart
-                }
-                secondaryTrackLevelerProcessor = TrackLeveler(settings: validated, sampleRate: sampleRate, seed: seed)
-                if oldSecondaryLimiter == nil {
-                    secondaryLookaheadLimiterProcessor = LookaheadLimiter(sampleRate: Float(sampleRate))
-                }
-            } else {
-                secondaryTrackLevelerProcessor = nil
-                secondaryLookaheadLimiterProcessor = nil
-            }
-
-            let retainedLimiter = validated.isEnabled ? nil : oldSecondaryLimiter
-            if oldSecondaryLeveler != nil || retainedLimiter != nil {
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
-                    _ = oldSecondaryLeveler
-                    _ = retainedLimiter
-                }
-            }
+           let rate = try? secondaryResources.aggregateDeviceID.readNominalSampleRate() {
+            update(secondaryChain, rate: rate)
         }
     }
 
@@ -716,13 +689,8 @@ final class ProcessTapController: ProcessTapControlling {
         eqProcessor = EQProcessor(sampleRate: sampleRate)
         autoEQProcessor = AutoEQProcessor(sampleRate: sampleRate)
         let validatedLeveler = initial.trackLevelerSettings.validated()
-        if validatedLeveler.isEnabled {
-            trackLevelerProcessor = TrackLeveler(settings: validatedLeveler, sampleRate: sampleRate, seed: .coldStart)
-            lookaheadLimiterProcessor = LookaheadLimiter(sampleRate: Float(sampleRate))
-        } else {
-            trackLevelerProcessor = nil
-            lookaheadLimiterProcessor = nil
-        }
+        primaryChain.publish(validatedLeveler.isEnabled
+            ? LevelerChain(settings: validatedLeveler, rate: sampleRate, seed: .coldStart) : nil)
         loudnessCompensator = LoudnessCompensator(sampleRate: sampleRate)
 
         // Apply persisted state to fresh processors before AudioDeviceStart so the
@@ -946,8 +914,7 @@ final class ProcessTapController: ProcessTapControlling {
         secondaryEQProcessor = nil
         secondaryAutoEQProcessor = nil
         secondaryLoudnessCompensator = nil
-        secondaryTrackLevelerProcessor = nil
-        secondaryLookaheadLimiterProcessor = nil
+        secondaryChain.publish(nil)
         _invalidating = false
     }
 
@@ -1113,17 +1080,10 @@ final class ProcessTapController: ProcessTapControlling {
         }
         secondaryAutoEQProcessor = secAutoEQ
 
-        if let primaryLeveler = trackLevelerProcessor, primaryLeveler.isEnabled {
-            secondaryTrackLevelerProcessor = TrackLeveler(
-                settings: primaryLeveler.settings,
-                sampleRate: sampleRate,
-                seed: .preserveExact(primaryLeveler.currentSnapshot)
-            )
-            secondaryLookaheadLimiterProcessor = LookaheadLimiter(sampleRate: Float(sampleRate))
-        } else {
-            secondaryTrackLevelerProcessor = nil
-            secondaryLookaheadLimiterProcessor = nil
-        }
+        secondaryChain.publish(primaryChain.current.map {
+            LevelerChain(settings: $0.leveler.settings, rate: sampleRate,
+                         seed: .preserveExact($0.leveler.currentSnapshot))
+        })
 
         let secLoudness = LoudnessCompensator(sampleRate: sampleRate)
         secLoudness.updateForVolume(_lastLoudnessVolume)
@@ -1172,8 +1132,7 @@ final class ProcessTapController: ProcessTapControlling {
         secondaryEQProcessor = nil
         secondaryAutoEQProcessor = nil
         secondaryLoudnessCompensator = nil
-        secondaryTrackLevelerProcessor = nil
-        secondaryLookaheadLimiterProcessor = nil
+        secondaryChain.publish(nil)
     }
 
     private func promoteSecondaryToPrimary() {
@@ -1191,29 +1150,23 @@ final class ProcessTapController: ProcessTapControlling {
         let oldEQ = eqProcessor
         let oldAutoEQ = autoEQProcessor
         let oldLoudness = loudnessCompensator
-        let oldTrackLeveler = trackLevelerProcessor
-        let oldLookaheadLimiter = lookaheadLimiterProcessor
         eqProcessor = secondaryEQProcessor
         autoEQProcessor = secondaryAutoEQProcessor
         loudnessCompensator = secondaryLoudnessCompensator
-        trackLevelerProcessor = secondaryTrackLevelerProcessor
-        lookaheadLimiterProcessor = secondaryLookaheadLimiterProcessor
+        primaryChain.publish(secondaryChain.current)
         secondaryEQProcessor = nil
         secondaryAutoEQProcessor = nil
         secondaryLoudnessCompensator = nil
-        secondaryTrackLevelerProcessor = nil
-        secondaryLookaheadLimiterProcessor = nil
+        secondaryChain.publish(nil)
 
         // Deferred cleanup: hold old processors alive briefly so any in-flight RT callback
         // that read the pointer before the swap finishes its buffer without accessing freed memory.
         // 0.5s is conservative — audio callbacks run at ~5ms intervals.
-        if oldEQ != nil || oldAutoEQ != nil || oldLoudness != nil || oldTrackLeveler != nil || oldLookaheadLimiter != nil {
+        if oldEQ != nil || oldAutoEQ != nil || oldLoudness != nil {
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
                 _ = oldEQ
                 _ = oldAutoEQ
                 _ = oldLoudness
-                _ = oldTrackLeveler
-                _ = oldLookaheadLimiter
             }
         }
 
@@ -1356,30 +1309,12 @@ final class ProcessTapController: ProcessTapControlling {
             autoEQProcessor?.updateSampleRate(deviceSampleRate)
             loudnessCompensator?.updateSampleRate(deviceSampleRate)
 
-            // TrackLeveler and LookaheadLimiter are immutable in sample rate — swap to fresh
-            // instances at the new sample rate with 0.5 s deferred cleanup.
-            let oldLeveler = trackLevelerProcessor
-            let oldLimiter = lookaheadLimiterProcessor
-            if let oldLeveler, oldLeveler.isEnabled {
-                let snap = oldLeveler.currentSnapshot
+            if let old = primaryChain.current?.leveler {
+                let snap = old.currentSnapshot
                 let seed: TrackLeveler.SeedPolicy = isSampleRateChange
                     ? .softUnlock(previousGainDB: snap.gainDB)
                     : .preserveExact(snap)
-                trackLevelerProcessor = TrackLeveler(
-                    settings: oldLeveler.settings,
-                    sampleRate: deviceSampleRate,
-                    seed: seed
-                )
-                lookaheadLimiterProcessor = LookaheadLimiter(sampleRate: Float(deviceSampleRate))
-            } else {
-                trackLevelerProcessor = nil
-                lookaheadLimiterProcessor = nil
-            }
-            if oldLeveler != nil || oldLimiter != nil {
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
-                    _ = oldLeveler
-                    _ = oldLimiter
-                }
+                primaryChain.publish(LevelerChain(settings: old.settings, rate: deviceSampleRate, seed: seed))
             }
         }
     }
@@ -1496,6 +1431,7 @@ final class ProcessTapController: ProcessTapControlling {
         currentVol: inout Float,
         eqProc: EQProcessor?,
         autoEQProc: AutoEQProcessor?,
+        abSample: AudioSnapshot<ABSample>? = nil,
         trackLevelerProc: TrackLeveler? = nil,
         lookaheadLimiterProc: LookaheadLimiter? = nil,
         loudnessCompensatorProc: LoudnessCompensator?,
@@ -1647,6 +1583,10 @@ final class ProcessTapController: ProcessTapControlling {
                 eq.process(input: outputSamples, output: outputSamples, frameCount: frameCount)
             }
 
+            if outputIndex == 0, eqCanProcessStereoInterleaved {
+                abSample?.withValue { $0?.append(outputSamples, frames: frameCount) }
+            }
+
             // Per-device AutoEQ correction (after per-app EQ)
             if let autoEQProc, autoEQProc.isEnabled, eqCanProcessStereoInterleaved {
                 autoEQProc.process(input: outputSamples, output: outputSamples, frameCount: frameCount)
@@ -1794,12 +1734,11 @@ final class ProcessTapController: ProcessTapControlling {
             outputGateMultiplier = 1.0
         }
 
+        let chain = isPrimary ? primaryChain : secondaryChain
         if _isMuted {
-            if isPrimary {
-                trackLevelerProcessor?.analyzeMutedBuffer(inputBuffers: inputBuffers)
-                lookaheadLimiterProcessor?.resetOnMute()
-            } else {
-                secondaryLookaheadLimiterProcessor?.resetOnMute()
+            chain.withValue { processors in
+                if isPrimary { processors?.leveler.analyzeMutedBuffer(inputBuffers: inputBuffers) }
+                processors?.limiter.resetOnMute()
             }
             for buf in outputBuffers {
                 if let data = buf.mData { memset(data, 0, Int(buf.mDataByteSize)) }
@@ -1815,8 +1754,6 @@ final class ProcessTapController: ProcessTapControlling {
         let stereoRight: Int
         let eqProc: EQProcessor?
         let autoEQProc: AutoEQProcessor?
-        let trackLevelerProc: TrackLeveler?
-        let lookaheadLimiterProc: LookaheadLimiter?
         let loudnessCompensatorProc: LoudnessCompensator?
 
         if isPrimary {
@@ -1830,8 +1767,6 @@ final class ProcessTapController: ProcessTapControlling {
             stereoRight = _primaryPreferredStereoRightChannel
             eqProc = eqProcessor
             autoEQProc = autoEQProcessor
-            trackLevelerProc = trackLevelerProcessor
-            lookaheadLimiterProc = lookaheadLimiterProcessor
             loudnessCompensatorProc = loudnessCompensator
         } else {
             currentVol = _secondaryCurrentVolume
@@ -1843,8 +1778,6 @@ final class ProcessTapController: ProcessTapControlling {
             stereoRight = _secondaryPreferredStereoRightChannel
             eqProc = secondaryEQProcessor
             autoEQProc = secondaryAutoEQProcessor
-            trackLevelerProc = secondaryTrackLevelerProcessor
-            lookaheadLimiterProc = secondaryLookaheadLimiterProcessor
             loudnessCompensatorProc = secondaryLoudnessCompensator
         }
 
@@ -1853,26 +1786,29 @@ final class ProcessTapController: ProcessTapControlling {
         let stereoLeftGain = Float(bitPattern: _stereoLeftGainBits.load(ordering: .relaxed))
         let stereoRightGain = Float(bitPattern: _stereoRightGainBits.load(ordering: .relaxed))
 
-        Self.processMappedBuffers(
-            inputBuffers: inputBuffers,
-            outputBuffers: outputBuffers,
-            targetVol: targetVol,
-            crossfadeMultiplier: crossfadeMultiplier,
-            outputGateMultiplier: outputGateMultiplier,
-            rampCoefficient: rampCoeff,
-            preferredStereoLeft: stereoLeft,
-            preferredStereoRight: stereoRight,
-            currentVol: &currentVol,
-            eqProc: eqProc,
-            autoEQProc: autoEQProc,
-            trackLevelerProc: trackLevelerProc,
-            lookaheadLimiterProc: lookaheadLimiterProc,
-            loudnessCompensatorProc: loudnessCompensatorProc,
-            stereoSwapChannels: stereoSwap,
-            stereoIsMono: stereoMono,
-            stereoLeftGain: stereoLeftGain,
-            stereoRightGain: stereoRightGain
-        )
+        chain.withValue { processors in
+            Self.processMappedBuffers(
+                inputBuffers: inputBuffers,
+                outputBuffers: outputBuffers,
+                targetVol: targetVol,
+                crossfadeMultiplier: crossfadeMultiplier,
+                outputGateMultiplier: outputGateMultiplier,
+                rampCoefficient: rampCoeff,
+                preferredStereoLeft: stereoLeft,
+                preferredStereoRight: stereoRight,
+                currentVol: &currentVol,
+                eqProc: eqProc,
+                autoEQProc: autoEQProc,
+                abSample: isPrimary ? abSample : nil,
+                trackLevelerProc: processors?.leveler,
+                lookaheadLimiterProc: processors?.limiter,
+                loudnessCompensatorProc: loudnessCompensatorProc,
+                stereoSwapChannels: stereoSwap,
+                stereoIsMono: stereoMono,
+                stereoLeftGain: stereoLeftGain,
+                stereoRightGain: stereoRightGain
+            )
+        }
 
         if isPrimary {
             _primaryCurrentVolume = currentVol

@@ -335,6 +335,8 @@ final class SettingsManager {
         scheduleSave()
     }
 
+    var allAppEQ: [String: EQSettings] { settings.appEQSettings }
+
     func getEQSettings(for appIdentifier: String) -> EQSettings {
         return settings.appEQSettings[appIdentifier] ?? EQSettings.flat
     }

@@ -221,9 +221,30 @@ struct ProfilesTab: View {
                                     set: { audioEngine.setAutoEQABLevelMatch($0) }
                                 ))
                                 .toggleStyle(.checkbox)
-                                .help("Attenuates the louder profile (approximate LUFS, K-weighted pink noise) so you compare sound, not volume")
+                                .help("Attenuates the louder profile using a pink noise estimate or a measured excerpt")
                             }
                             .controlSize(.small)
+
+                            if ab.isConfigured && ab.levelMatch {
+                                HStack {
+                                    if let message = audioEngine.measurementMessage {
+                                        Text(message)
+                                    } else if let match = audioEngine.measuredAB, match.key == audioEngine.measurementKey {
+                                        Text("Measured · \(match.app)")
+                                    } else {
+                                        Text("Estimated · pink noise")
+                                    }
+                                    Spacer()
+                                    if audioEngine.measuredAB != nil || audioEngine.measurementMessage != nil {
+                                        Button("Use estimate") { audioEngine.resetABMeasurement() }
+                                    }
+                                    Button("Measure 3 s") { Task { await audioEngine.measureAB() } }
+                                        .help("Compare both profiles on the same excerpt from the loudest active app on the default output")
+                                }
+                                .font(.caption)
+                                .controlSize(.small)
+                                .disabled(audioEngine.measuringAB)
+                            }
 
                             if ab.isConfigured, !curveA.isEmpty, !curveB.isEmpty {
                                 let maxDB = FrequencyResponseGraphView.autoMaxDB([curveA, curveB])

@@ -30,7 +30,7 @@
 - EQ paramétrico por dispositivo, editado direto no gráfico de resposta de frequência.
 - Perfis AutoEQ / REW / Equalizer APO com até 64 filtros, aplicados sem cliques na troca.
 - Biblioteca de perfis com favoritos, prévia da curva, backup em `.zip` e associação automática ao dispositivo (mesmo trocando de porta USB).
-- **Comparação A/B** entre dois perfis com nivelamento de volume (LUFS), por clique ou atalho global.
+- **Comparação A/B** entre dois perfis com nivelamento por estimativa ou por medição em LUFS de um trecho da música. Alterne por clique ou atalho global.
 
 **Quick Configs**
 - Salve o estado inteiro (saídas, volumes, EQ, roteamento dos apps) como uma cena e restaure com um clique ou atalho.
@@ -70,7 +70,7 @@ Na primeira vez, o macOS pede:
 1. Clique no ícone da barra de menus e ajuste o volume de cada app.
 2. Para corrigir um fone: **Settings › Profiles › Import…** e escolha o `.txt` do [AutoEQ](https://autoeq.app) ou do REW. Veja o [guia de AutoEQ](guide/autoeq.md).
 3. Para nivelar faixas num app específico (ex.: Qobuz): clique no botão de sliders na linha do app, ative **Track Leveler** e escolha o alvo (`-18`, `-16` ou `-14 LUFS`).
-4. Para comparar dois perfis: escolha A e B em **Settings › Profiles** e clique no lado que quer ouvir.
+4. Para comparar dois perfis: escolha A e B em **Settings › Profiles** e clique no lado que quer ouvir. **Level-match** começa com uma estimativa por ruído rosa. Para medir a música, toque um trecho representativo na saída padrão e clique em **Measure 3 s**. O ToneDesk usa o app com maior sinal entre os ativos e não silenciados nessa saída, que precisa estar em estéreo, processa o mesmo trecho com cada perfil e atenua o mais alto. A medição fica em memória durante a sessão. Clique em **Use estimate** para voltar à estimativa.
 5. Para salvar uma cena: no popup, crie uma Quick Config pelo cabeçalho.
 
 ## Automação

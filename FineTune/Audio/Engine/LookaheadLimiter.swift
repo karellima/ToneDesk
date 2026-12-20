@@ -20,7 +20,7 @@ import simd
 ///   `100 ms` slow charge / `600 ms` slow program release) in `Double`.
 /// - **Cascaded dual-boxcar $C^1$ quadratic S-curve attack** (`M1 = K+1`, `M2 = K+1`)
 ///   with shadow-accumulator reset for zero floating-point drift over infinite uptime.
-/// - **Exact unity-gain fast path** when peaks stay well below ceiling.
+/// - **Exact unity gain** when peaks stay well below ceiling.
 nonisolated final class LookaheadLimiter: @unchecked Sendable {
 
     // MARK: - Constants
@@ -34,7 +34,6 @@ nonisolated final class LookaheadLimiter: @unchecked Sendable {
     private static let dequeCap = 2048      // > W_max = 1922 @ 384 kHz
     private static let dequeMask = 2047
     private static let boxcarCap = 1024     // > M1_max = 961 @ 384 kHz
-    private static let boxcarMask = 1023
     private static let firHistCap = 16      // > 12 taps, mask = 15
     private static let firHistMask = 15
 
@@ -43,6 +42,7 @@ nonisolated final class LookaheadLimiter: @unchecked Sendable {
     private struct TruePeakFIRTables {
         let phase25: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
         let phase50: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
+        let midpointGuard: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
         let phase75: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
     }
 
@@ -58,7 +58,7 @@ nonisolated final class LookaheadLimiter: @unchecked Sendable {
             return sum
         }
 
-        func makeTaps(phase: Double) -> (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) {
+        func makeTaps(phase: Double, windowed: Bool = true) -> (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) {
             let beta = 6.5
             let denom = besselI0(beta)
             var taps = [Double](repeating: 0.0, count: 12)
@@ -71,10 +71,10 @@ nonisolated final class LookaheadLimiter: @unchecked Sendable {
                 let norm = dist / 6.0
                 let arg = max(0.0, 1.0 - norm * norm)
                 let win = besselI0(beta * sqrt(arg)) / denom
-                taps[k] = sincVal * win
+                taps[k] = windowed ? sincVal * win : sincVal
                 sum += taps[k]
             }
-            let invSum = 1.0 / sum
+            let invSum = windowed ? 1.0 / sum : 1.0
             let f = taps.map { Float($0 * invSum) }
             return (
                 SIMD4<Float>(f[0], f[1], f[2], f[3]),
@@ -86,6 +86,9 @@ nonisolated final class LookaheadLimiter: @unchecked Sendable {
         return TruePeakFIRTables(
             phase25: makeTaps(phase: 0.25),
             phase50: makeTaps(phase: 0.50),
+            // A tapered kernel can miss a short, alternating transient near
+            // Nyquist. Also check its finite sinc reconstruction at half a frame.
+            midpointGuard: makeTaps(phase: 0.50, windowed: false),
             phase75: makeTaps(phase: 0.75)
         )
     }()
@@ -97,7 +100,6 @@ nonisolated final class LookaheadLimiter: @unchecked Sendable {
     let latencyFrames: Int
 
     private let ceilingSafe: Double
-    private let fastPathThreshold: Float
     private let halfLookaheadK: Int
     private let delayFramesD: Int
     private let windowLenW: UInt32
@@ -133,7 +135,6 @@ nonisolated final class LookaheadLimiter: @unchecked Sendable {
     private var acc2Shadow: Double = 0.0
     private var eSlow: Double = 1.0
     private var eFast: Double = 1.0
-    private var idleFrames: Int = 0
     private var pendingMuteReset: Bool = false
 
     // MARK: - Init / Deinit
@@ -146,19 +147,17 @@ nonisolated final class LookaheadLimiter: @unchecked Sendable {
         self.ceiling = safeCeiling
         // 4 Float32 ULPs below ceiling so Double->Float rounding stays strictly <= ceiling
         self.ceilingSafe = Double(safeCeiling) * (1.0 - 4.0 * 1.1920929e-7)
-        self.fastPathThreshold = safeCeiling * 0.70
+        _ = Self.firTables  // Initialize before the first audio callback.
 
         let k = max(1, min(955, Int((0.0025 * Double(safeRate)).rounded())))
         self.halfLookaheadK = k
 
-        if safeRate <= 50000.0 {
-            self.tpMode = 2
-            self.delayFramesD = 2 * k + 6
-            self.windowLenW = UInt32(2 * k + 2)
-        } else if safeRate <= 100000.0 {
-            self.tpMode = 1
-            self.delayFramesD = 2 * k + 6
-            self.windowLenW = UInt32(2 * k + 2)
+        if safeRate <= 100000 {
+            self.tpMode = safeRate <= 50000 ? 2 : 1
+            // Hold the gain for every sample contributing to the 12-tap
+            // reconstruction, including the oldest sample at n - 11.
+            self.delayFramesD = 2 * k + 11
+            self.windowLenW = UInt32(2 * k + 12)
         } else {
             self.tpMode = 0
             self.delayFramesD = 2 * k
@@ -197,7 +196,6 @@ nonisolated final class LookaheadLimiter: @unchecked Sendable {
         self.firHistR = UnsafeMutablePointer<Float>.allocate(capacity: Self.firHistCap)
         self.firHistR.initialize(repeating: 0.0, count: Self.firHistCap)
 
-        self.idleFrames = 2 * self.delayFramesD + 16
     }
 
     deinit {
@@ -246,7 +244,6 @@ nonisolated final class LookaheadLimiter: @unchecked Sendable {
         acc2Shadow = 0.0
         eSlow = 1.0
         eFast = 1.0
-        idleFrames = 2 * delayFramesD + 16
         pendingMuteReset = false
     }
 
@@ -270,20 +267,11 @@ nonisolated final class LookaheadLimiter: @unchecked Sendable {
             performImmediateReset()
         }
 
-        // Fast path: if limiter has been at exact unity for >= 2*D+16 frames AND
-        // all samples in this buffer are finite and <= 0.70 * ceiling, we only advance
-        // the delay line and FIR history without running the envelope/boxcar pipeline.
-        if idleFrames >= 2 * delayFramesD + 16 && isBufferSafeForFastPath(buffer: buffer, frameCount: frameCount, channelStride: channelStride, safeL: safeL, safeR: safeR) {
-            processFastPath(buffer: buffer, frameCount: frameCount, channelStride: channelStride, safeL: safeL, safeR: safeR)
-            return
-        }
-
         let tables = Self.firTables
         let dMask = Self.delayRingMask
         let dFrames = delayFramesD
         let qMask = Self.dequeMask
         let wLen = windowLenW
-        let bMask = Self.boxcarMask
         let mLen = boxcarLenM
         let invM = invBoxcarLenM
         let fMask = Self.firHistMask
@@ -326,6 +314,10 @@ nonisolated final class LookaheadLimiter: @unchecked Sendable {
                 let isp50L = abs(simd_dot(vL0, tables.phase50.0) + simd_dot(vL1, tables.phase50.1) + simd_dot(vL2, tables.phase50.2))
                 let isp50R = abs(simd_dot(vR0, tables.phase50.0) + simd_dot(vR1, tables.phase50.1) + simd_dot(vR2, tables.phase50.2))
                 maxP = max(maxP, max(isp50L, isp50R))
+                let g = tables.midpointGuard
+                let guardL = abs(simd_dot(vL0, g.0) + simd_dot(vL1, g.1) + simd_dot(vL2, g.2))
+                let guardR = abs(simd_dot(vR0, g.0) + simd_dot(vR1, g.1) + simd_dot(vR2, g.2))
+                maxP = max(maxP, max(guardL, guardR))
 
                 if tpMode == 2 {
                     let isp25L = abs(simd_dot(vL0, tables.phase25.0) + simd_dot(vL1, tables.phase25.1) + simd_dot(vL2, tables.phase25.2))
@@ -394,12 +386,6 @@ nonisolated final class LookaheadLimiter: @unchecked Sendable {
             }
             let gain = min(1.0, acc2Active * invM)
 
-            if gReq >= 1.0 && gain >= 0.99999999 {
-                idleFrames += 1
-            } else {
-                idleFrames = 0
-            }
-
             // 6. Read delayed stereo frame and scale by stereo-linked gain + branchless safety clamp
             let dReadIdx = (delayWriteIdx - dFrames) & dMask
             let dReadBase = dReadIdx * 2
@@ -447,6 +433,8 @@ nonisolated final class LookaheadLimiter: @unchecked Sendable {
                 let v1 = load4(firHistL, start: firWriteIdx &- 7)
                 let v2 = load4(firHistL, start: firWriteIdx &- 3)
                 maxP = max(maxP, abs(simd_dot(v0, tables.phase50.0) + simd_dot(v1, tables.phase50.1) + simd_dot(v2, tables.phase50.2)))
+                let g = tables.midpointGuard
+                maxP = max(maxP, abs(simd_dot(v0, g.0) + simd_dot(v1, g.1) + simd_dot(v2, g.2)))
                 if tpMode == 2 {
                     maxP = max(maxP, abs(simd_dot(v0, tables.phase25.0) + simd_dot(v1, tables.phase25.1) + simd_dot(v2, tables.phase25.2)))
                     maxP = max(maxP, abs(simd_dot(v0, tables.phase75.0) + simd_dot(v1, tables.phase75.1) + simd_dot(v2, tables.phase75.2)))
@@ -506,64 +494,6 @@ nonisolated final class LookaheadLimiter: @unchecked Sendable {
     }
 
     // MARK: - Helpers
-
-    private func isBufferSafeForFastPath(
-        buffer: UnsafeMutablePointer<Float>,
-        frameCount: Int,
-        channelStride: Int,
-        safeL: Int,
-        safeR: Int
-    ) -> Bool {
-        let thresh = fastPathThreshold
-        for frame in 0..<frameCount {
-            let base = frame * channelStride
-            let l = buffer[base + safeL]
-            let r = buffer[base + safeR]
-            // !(abs(x) <= thresh) is true for |x| > thresh AND for NaN / ±Inf.
-            if !(abs(l) <= thresh) || !(abs(r) <= thresh) {
-                return false
-            }
-        }
-        return true
-    }
-
-    private func processFastPath(
-        buffer: UnsafeMutablePointer<Float>,
-        frameCount: Int,
-        channelStride: Int,
-        safeL: Int,
-        safeR: Int
-    ) {
-        let dMask = Self.delayRingMask
-        let dFrames = delayFramesD
-        let fMask = Self.firHistMask
-
-        for frame in 0..<frameCount {
-            let base = frame * channelStride
-            let xL = buffer[base + safeL]
-            let xR = buffer[base + safeR]
-
-            let dWriteBase = delayWriteIdx * 2
-            delayBuf[dWriteBase] = xL
-            delayBuf[dWriteBase + 1] = xR
-
-            firHistL[firWriteIdx] = xL
-            firHistR[firWriteIdx] = xR
-
-            let dReadBase = ((delayWriteIdx - dFrames) & dMask) * 2
-            buffer[base + safeL] = delayBuf[dReadBase]
-            buffer[base + safeR] = delayBuf[dReadBase + 1]
-
-            delayWriteIdx = (delayWriteIdx + 1) & dMask
-            firWriteIdx = (firWriteIdx + 1) & fMask
-        }
-
-        frameCounter &+= UInt32(frameCount)
-        dequeHead = 0
-        dequeCount = 1
-        dequeIdx[0] = frameCounter &- 1
-        dequeVal[0] = 1.0
-    }
 
     @inline(__always)
     private func load4(_ ptr: UnsafeMutablePointer<Float>, start: Int) -> SIMD4<Float> {

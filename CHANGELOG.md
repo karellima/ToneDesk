@@ -8,6 +8,16 @@ O ToneDesk é um fork do [FineTune](https://github.com/ronitsingh10/FineTune). A
 
 ## [Unreleased]
 
+### Adicionado
+- Em Profiles, a comparação A/B pode medir três segundos da reprodução atual e ajustar os dois perfis pelo LUFS do mesmo trecho. A estimativa com ruído rosa continua disponível.
+- As Quick Configs agora guardam também o equalizador de dez bandas por aplicativo.
+
+### Corrigido
+- O limitador verifica picos entre amostras mesmo em blocos de baixa amplitude e mantém a mesma resposta ao variar o tamanho do bloco.
+- O Track Leveler deixa de amplificar introduções medidas abaixo de −40 LUFS durante a aquisição e libera o ganho positivo ao detectar silêncio entre faixas.
+- O nivelador e o limitador passam a entrar e sair juntos. A preparação das tabelas de áudio ocorre antes do primeiro bloco para reduzir o risco de estalos.
+- As cenas restauram a equalização neutra do dispositivo e recuperam o nivelamento salvo mesmo se o aplicativo estava fechado ao criar a cena.
+
 ## [2.1.0] - 2026-11-29
 
 ### Adicionado

@@ -51,7 +51,8 @@ In **Settings › Profiles**, you can:
 
 - **Search & organize:** filter profiles by name, star favorites, drag to reorder, double-click to rename, duplicate, or delete.
 - **Inspect filters:** expand any row to view its frequency response graph alongside the preamp and filter table.
-- **Compare A/B:** assign two profiles to **Slot A** and **Slot B**, enable **Level-match** (K-weighted LUFS trim so you compare tonal balance rather than loudness), switch between **Overlay** and **Difference** graph views, and click either card — or press your global **Toggle EQ A/B** hotkey in **Settings › Shortcuts** — to switch sides instantaneously.
+- **Compare A/B:** assign two profiles to **Slot A** and **Slot B**, enable **Level-match** (K-weighted pink noise estimate by default), switch between **Overlay** and **Difference** graph views, and click either card — or press your global **Toggle EQ A/B** hotkey in **Settings › Shortcuts** — to switch sides instantaneously.
+- **Measure 3 s:** play stereo audio on the default output. ToneDesk selects the unmuted app with the highest signal level and processes the same three seconds through both profiles, including device EQ. It uses integrated LUFS to attenuate the louder profile. The excerpt stays in memory during analysis. The adjustment is fixed for the comparison, so measure again to match another song. Choose **Use estimate** to revert.
 - **Backup & restore:** use **Backup › Export Backup…** and **Restore Backup…** to save or restore your entire library as a `.zip` archive.
 
 ## Where to Get Profiles

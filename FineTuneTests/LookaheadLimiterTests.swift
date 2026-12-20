@@ -137,8 +137,8 @@ struct LookaheadLimiterTests {
         #expect(maxRatioError < 1e-4, "Stereo L/R ratio drifted by \(maxRatioError)")
     }
 
-    @Test("Unity fast-path passes quiet audio bit-exact after latency delay")
-    func unityFastPathBitExact() {
+    @Test("Unity gain passes quiet audio bit-exact after latency delay")
+    func unityGainBitExact() {
         let limiter = LookaheadLimiter(sampleRate: 48000.0)
         let frames = 1024
         let buf = UnsafeMutablePointer<Float>.allocate(capacity: frames * 2)
@@ -161,5 +161,40 @@ struct LookaheadLimiterTests {
             #expect(buf[f * 2] == expected[(f - d) * 2])
             #expect(buf[f * 2 + 1] == expected[(f - d) * 2 + 1])
         }
+    }
+}
+
+extension LookaheadLimiterTests {
+    @Test("An intersample transient is limited identically across buffer boundaries")
+    func blockInvariance() {
+        func render(_ size: Int, onset: Int = 100) -> [Float] {
+            let limiter = LookaheadLimiter(sampleRate: 48000)
+            var audio = [Float](repeating: 0, count: 4096)
+            for j in 0..<12 {
+                let x: Float = min(j, 11 - j) % 2 == 1 ? 0.67 : -0.67
+                audio[2 * (onset + j)] = x
+                audio[2 * (onset + j) + 1] = x
+            }
+            audio[1800] = 0.68
+            audio.withUnsafeMutableBufferPointer { p in
+                for i in stride(from: 0, to: 2048, by: size) {
+                    limiter.process(buffer: p.baseAddress! + 2 * i, frameCount: size)
+                }
+            }
+            return audio
+        }
+        let small = render(512)
+        #expect(small == render(1024))
+        let delay = LookaheadLimiter(sampleRate: 48000).latencyFrames
+        let isolated = render(512, onset: 500)
+        var midpoint = 0.0
+        var boundary = 0.0
+        for j in 0..<12 {
+            let angle = Double.pi * (Double(j) - 5.5)
+            boundary += Double(isolated[2 * (delay + 500 + j)]) * sin(angle) / angle
+            midpoint += Double(small[2 * (delay + 100 + j)]) * sin(angle) / angle
+        }
+        #expect(abs(boundary) <= Double(LookaheadLimiter.defaultCeiling))
+        #expect(abs(midpoint) <= Double(LookaheadLimiter.defaultCeiling))
     }
 }

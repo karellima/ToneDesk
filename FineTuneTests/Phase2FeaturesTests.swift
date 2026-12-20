@@ -243,6 +243,25 @@ struct Phase2FeaturesTests {
             return false
         }
         #expect(appliedPEQ)
+
+        settings.setDeviceParametricEQ(for: hdmi.uid, to: .default)
+        var eq = EQSettings.flat
+        eq.bandGains[2] = 5
+        engine.setEQSettings(eq, for: app)
+        let saved = engine.captureCurrentQuickConfig(name: "Neutral device")
+        let restored = try JSONDecoder().decode(AudioScene.self, from: JSONEncoder().encode(saved))
+        settings.saveAudioScene(restored)
+        engine.setEQSettings(.flat, for: app)
+        settings.setDeviceParametricEQ(for: hdmi.uid, to: peq)
+        engine.applyQuickConfig(id: saved.id)
+        #expect(engine.getEQSettings(for: app) == eq)
+        #expect(settings.getDeviceParametricEQ(for: hdmi.uid) == .default)
+
+        let enabled = TrackLevelerSettings(isEnabled: true)
+        let inactive = AudioScene(name: "Player closed", appTrackLeveler: [app.persistenceIdentifier: enabled])
+        settings.saveAudioScene(inactive)
+        engine.applyQuickConfig(id: inactive.id)
+        #expect(settings.getTrackLevelerSettings(for: app.persistenceIdentifier) == enabled)
     }
 
     // MARK: - Frequency Response Curve Math
