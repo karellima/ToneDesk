@@ -8,6 +8,8 @@ O ToneDesk é um fork do [FineTune](https://github.com/ronitsingh10/FineTune). A
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-19
+
 ### Adicionado
 - Em Profiles, a comparação A/B pode medir três segundos da reprodução atual e ajustar os dois perfis pelo LUFS do mesmo trecho. A estimativa com ruído rosa continua disponível.
 - As Quick Configs agora guardam também o equalizador de dez bandas por aplicativo.
@@ -82,6 +84,7 @@ O ToneDesk é um fork do [FineTune](https://github.com/ronitsingh10/FineTune). A
 - Os taps são recriados quando qualquer dispositivo de saída muda de sample rate.
 - O modo de preamp do AutoEQ é mantido no tap secundário.
 
+[2.2.0]: https://github.com/karellima/ToneDesk/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/karellima/ToneDesk/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/karellima/ToneDesk/compare/v1.10.0...v2.0.0
 [1.10.0]: https://github.com/karellima/ToneDesk/compare/v1.9.0...v1.10.0
